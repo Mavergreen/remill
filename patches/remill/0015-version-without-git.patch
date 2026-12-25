@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Take the version from REMILL_VERSION
+
+remill reads its version from `git describe` at build time, so a build from an
+archive, which has no repository, made a remill-lift whose --version said
+"version unknown" and "No extended version information found!". Such a build can
+now name its version with -DREMILL_VERSION, and runs no git for it.
+---
+ bin/lift/Lift.cpp          |  4 +++-
+ lib/Version/CMakeLists.txt | 14 ++++++++++++--
+ 2 files changed, 15 insertions(+), 3 deletions(-)
+diff --git a/bin/lift/Lift.cpp b/bin/lift/Lift.cpp
+--- a/bin/lift/Lift.cpp
++++ b/bin/lift/Lift.cpp
+@@ -248,7 +248,9 @@ static void SetVersion(void) {
+   }
+   ss << vs << "\n";
+   if (!remill::version::HasVersionData()) {
+-    ss << "No extended version information found!\n";
++    if (vs == "unknown") {
++      ss << "No extended version information found!\n";
++    }
+   } else {
+     ss << "Commit Hash: " << remill::version::GetCommitHash() << "\n";
+     ss << "Commit Date: " << remill::version::GetCommitDate() << "\n";
+diff --git a/lib/Version/CMakeLists.txt b/lib/Version/CMakeLists.txt
+--- a/lib/Version/CMakeLists.txt
++++ b/lib/Version/CMakeLists.txt
+@@ -7,7 +7,15 @@
+ # the source code for watching a git repository.
+ set(PRE_CONFIGURE_FILE "Version.cpp.in")
+ set(POST_CONFIGURE_FILE "${CMAKE_CURRENT_BINARY_DIR}/Version.cpp")
+-include("${REMILL_SOURCE_DIR}/cmake/git_watcher.cmake")
++if(REMILL_VERSION)
++  # A build from an archive, with no git repository to describe.
++  set(GIT_RETRIEVED_STATE false)
++  set(GIT_IS_DIRTY false)
++  set(GIT_DESCRIBE "${REMILL_VERSION}")
++  configure_file("${PRE_CONFIGURE_FILE}" "${POST_CONFIGURE_FILE}" @ONLY)
++else()
++  include("${REMILL_SOURCE_DIR}/cmake/git_watcher.cmake")
++endif()
+ 
+ set(Version_PUBLIC_H
+     "${REMILL_SOURCE_DIR}/include/remill/Version/Version.h"
+@@ -18,7 +26,9 @@ add_library(remill_version STATIC
+   ${Version_PUBLIC_H}
+   )
+ target_link_libraries(remill_version PUBLIC remill_settings)
+-add_dependencies(remill_version check_git_${PROJECT_NAME})
++if(NOT REMILL_VERSION)
++  add_dependencies(remill_version check_git_${PROJECT_NAME})
++endif()
+ 
+ if(REMILL_ENABLE_INSTALL_TARGET)
+   install(
+-- 
+2.56.1
+

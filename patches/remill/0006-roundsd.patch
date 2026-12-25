@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 03:23:28 -0500
+Subject: [PATCH] Lift ROUNDSD
+
+ROUNDSD (SSE4.1) decodes but had no semantics: `remill-lift --arch
+amd64 --bytes 660f3a0bc000c3` printed nothing, exited 0 and wrote a
+trace that made a sync hyper call with 257
+(kAMD64EmulateInstruction) and then __remill_error. Add it for both of
+its forms: imm[1:0] picks nearest-even, down, up or toward zero, and
+imm[2] picks the current rounding mode instead.
+
+Nearest-even is built from trunc rather than __builtin_roundeven.
+clang22 lowers `__builtin_roundeven(x)` with `-target
+x86_64-apple-macos10.9 -march=core2 -O2` to `jmp _roundeven`, and
+`nm -g /usr/lib/system/libsystem_m.dylib` on Mac OS X 10.9.5 lists
+_ceil, _floor, _nearbyint and _trunc but no _roundeven.
+---
+ lib/Arch/X86/Semantics/SSE.cpp | 48 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 48 insertions(+)
+
+diff --git a/lib/Arch/X86/Semantics/SSE.cpp b/lib/Arch/X86/Semantics/SSE.cpp
+index 50b6df6..2660fcb 100644
+--- a/lib/Arch/X86/Semantics/SSE.cpp
++++ b/lib/Arch/X86/Semantics/SSE.cpp
+@@ -1857,6 +1857,54 @@ IF_AVX(DEF_ISEL(VSQRTSD_XMMdq_XMMdq_XMMq) = VSQRTSD<VV128W, V128, V128>;)
+ 
+ namespace {
+ 
++// Rounds to the nearest integer, ties to even, whatever the rounding mode.
++// Not __builtin_roundeven: lowered for a CPU without SSE4.1 that becomes a
++// call of roundeven(), which the Mac OS X 10.9 libm does not have.
++ALWAYS_INLINE static float64_t FRoundToNearestTiesEven64(float64_t val) {
++  auto toward_zero = FTruncTowardZero64(val);
++  auto fraction = __builtin_fabs(val - toward_zero);
++  auto away = toward_zero + __builtin_copysign(1.0, val);
++  if (fraction > 0.5) {
++    return away;
++  }
++  if (fraction == 0.5 &&
++      FTruncTowardZero64(toward_zero * 0.5) != toward_zero * 0.5) {
++    return away;
++  }
++  return toward_zero;
++}
++
++// Rounds src2[63:0] to an integer: by imm[1:0] (0 nearest, ties to even;
++// 1 down; 2 up; 3 toward zero), or, when imm[2] is set, by the current
++// rounding mode, which LDMXCSR sets. dst[127:64] keeps src1[127:64]. imm[3]
++// only masks the precision exception, which these semantics do not raise.
++template <typename D, typename S1, typename S2>
++DEF_SEM(ROUNDSD, D dst, S1 src1, S2 src2, I8 src3) {
++  auto dest_vec = FReadV64(src1);
++  auto val = FExtractV64(FReadV64(src2), 0);
++  auto imm = Read(src3);
++  float64_t rounded;
++  if (imm & 4) {
++    rounded = FRoundUsingMode64(val);
++  } else {
++    switch (imm & 3) {
++      case 0: rounded = FRoundToNearestTiesEven64(val); break;
++      case 1: rounded = FRoundToNegativeInfinity64(val); break;
++      case 2: rounded = FRoundToPositiveInfinity64(val); break;
++      default: rounded = FTruncTowardZero64(val); break;
++    }
++  }
++  FWriteV64(dst, FInsertV64(dest_vec, 0, rounded));
++  return memory;
++}
++
++}  // namespace
++
++DEF_ISEL(ROUNDSD_XMMq_XMMq_IMMb) = ROUNDSD<V128W, V128, V128>;
++DEF_ISEL(ROUNDSD_XMMq_MEMq_IMMb) = ROUNDSD<V128W, V128, MV64>;
++
++namespace {
++
+ template <typename D, typename S1>
+ DEF_SEM(SQRTPD, D dst, S1 src1) {
+   auto src_vec = FReadV64(src1);
+-- 
+2.56.1
+

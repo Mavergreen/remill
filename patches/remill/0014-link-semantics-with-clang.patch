@@ -1,0 +1,92 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Link the semantics with the clang that compiles them
+
+remill took llvm-link from the LLVM it links. In a cross build that LLVM is the
+target's, so its llvm-link does not run on the build host, and the build host's
+clang22 may have none: 22.1.8-mavericks.51's Linux archive does not.
+
+clang links bitcode with the same library, so use it on every host. Measured on
+all 15 semantics with clang22 22.1.8: `llvm-dis -preserve-ll-uselistorder` of
+clang's output and of llvm-link's differ only in the ModuleID comment, which is
+the file's own path.
+---
+ cmake/BCCompiler.cmake | 32 +-
+ 1 file changed, 14 insertions(+), 18 deletions(-)
+
+diff --git a/cmake/BCCompiler.cmake b/cmake/BCCompiler.cmake
+--- a/cmake/BCCompiler.cmake
++++ b/cmake/BCCompiler.cmake
+@@ -27,14 +27,10 @@
+   -ffile-compilation-dir=.
+ )
+ 
+-get_target_property(LLVMLINK_PATH llvm-link LOCATION)
+-if(NOT EXISTS "${LLVMLINK_PATH}")
+-  message(FATAL_ERROR "llvm-link not found")
++if(NOT CLANG_PATH)
++  message(FATAL_ERROR "CLANG_PATH must name the clang++ that compiles the semantics")
+ endif()
+ 
+-get_filename_component(LLVMLINK_PATH_DIR ${LLVMLINK_PATH} DIRECTORY)
+-find_program(CLANG_PATH NAMES clang++ clang PATHS ${LLVMLINK_PATH_DIR} NO_DEFAULT_PATH REQUIRED)
+-
+ file(WRITE "${CMAKE_BINARY_DIR}/emitllvm.test.cpp" "int main(int argc, char* argv[]){return 0;}\n\n")
+ 
+ execute_process(COMMAND "${CLANG_PATH}" "-emit-llvm" "-c" "emitllvm.test.cpp" "-o" "emitllvm.test.cpp.bc"
+@@ -47,10 +43,12 @@
+   message(SEND_ERROR "The following compiler is not suitable to generate bitcode: ${CLANG_PATH}")
+ else()
+   message(STATUS "The following compiler has been selected to compile the bitcode: ${CLANG_PATH}")
+-  message(STATUS "The following linker has been selected to link the bitcode: ${LLVMLINK_PATH}")
+ 
+   set(CMAKE_BC_COMPILER "${CLANG_PATH}" CACHE PATH "Bitcode Compiler")
+-  set(CMAKE_BC_LINKER "${LLVMLINK_PATH}" CACHE PATH "Bitcode Linker")
++
++  # What add_runtime links the bitcode into: a module that is empty but for the source name llvm-link gives.
++  set(BC_LINK_BASE "${CMAKE_BINARY_DIR}/bc-link-base.ll")
++  file(WRITE "${BC_LINK_BASE}" "source_filename = \"llvm-link\"\n")
+ endif()
+ 
+ #
+@@ -67,10 +65,6 @@
+     message(FATAL_ERROR "The bitcode compiler was not found!")
+   endif()
+ 
+-  if(NOT DEFINED CMAKE_BC_LINKER)
+-    message(FATAL_ERROR "The bitcode linker was not found!")
+-  endif()
+-
+   foreach(macro_parameter ${ARGN})
+     if("${macro_parameter}" STREQUAL "SOURCES")
+       set(state "${macro_parameter}")
+@@ -205,20 +199,22 @@
+ 
+     set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_MAKE_CLEAN_FILES "${absolute_output_file_path}")
+     list(APPEND bitcode_file_list "${absolute_output_file_path}")
++    list(APPEND bitcode_link_list -Xclang -mlink-bitcode-file -Xclang "${absolute_output_file_path}")
+   endforeach()
+ 
+-  # We'll be linking together cross-compiled bitcode files with those compiled with the host
+-  # machine's target triple, so we're expecting warnings. Suppress warnings to reduce noise.
+-  list(APPEND linker_flag_list "--suppress-warnings")
++  # As `llvm-link` would: no pass runs, and use-list orders are kept.
++  set(bitcode_link_command "${CMAKE_BC_COMPILER}" ${target_decl} -c -emit-llvm
++    -Xclang -disable-llvm-passes -Xclang -emit-llvm-uselists -Wno-override-module
++    ${linker_flag_list} ${bitcode_link_list} -x ir "${BC_LINK_BASE}")
+ 
+   set(absolute_target_path "${CMAKE_CURRENT_BINARY_DIR}/${target_name}.bc")
+ 
+   add_custom_command(OUTPUT "${absolute_target_path}"
+-    COMMAND "${CMAKE_BC_LINKER}" ${linker_flag_list} ${bitcode_file_list} -o "${absolute_target_path}"
+-    DEPENDS ${bitcode_file_list}
++    COMMAND ${bitcode_link_command} -o "${absolute_target_path}"
++    DEPENDS ${bitcode_file_list} "${BC_LINK_BASE}"
+     COMMENT "Linking BC runtime ${absolute_target_path}"
+   )
+-  set(BUILD_COMMANDS "${BUILD_COMMANDS}\"${CMAKE_BC_LINKER}\" ${linker_flag_list} ${bitcode_file_list} -o \"${absolute_target_path}\"\n")
++  set(BUILD_COMMANDS "${BUILD_COMMANDS}${bitcode_link_command} -o \"${absolute_target_path}\"\n")
+   string(REPLACE ";" " " BUILD_COMMANDS "${BUILD_COMMANDS}")
+   file(WRITE "${CMAKE_BINARY_DIR}/runtimes/${target_name}.txt" "${BUILD_COMMANDS}")
+ 

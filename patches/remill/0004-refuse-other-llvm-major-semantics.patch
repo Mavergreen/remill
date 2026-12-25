@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 02:32:51 -0500
+Subject: [PATCH] Refuse semantics written by another LLVM major
+
+Semantics recording another LLVM major load without complaint. An
+aarch64.bc whose recorded producer was rewritten from LLVM22.1.8 to
+LLVM12.1.8 (`llvm-bcanalyzer -dump` shows "record string = 'LLVM12.1.8'")
+let `remill-lift --arch aarch64 --bytes 1f2003d5` exit 0 and write IR.
+UNVERIFIED: that semantics really built by another LLVM major lift
+wrong. Compare the producer the bitcode records with the LLVM remill
+links, and stop loudly when the majors differ or none is recorded.
+A semantics file that does not load now stops loudly too, rather than
+being handed on as null.
+---
+ lib/BC/Util.cpp | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
+
+diff --git a/lib/BC/Util.cpp b/lib/BC/Util.cpp
+index dd02c75..1f58739 100644
+--- a/lib/BC/Util.cpp
++++ b/lib/BC/Util.cpp
+@@ -31,7 +31,9 @@
+ 
+ #include <llvm/ADT/SmallVector.h>
+ #include <llvm/ADT/StringExtras.h>
++#include <llvm/Bitcode/BitcodeReader.h>
+ #include <llvm/Bitcode/BitcodeWriter.h>
++#include <llvm/Config/llvm-config.h>
+ #include <llvm/IR/BasicBlock.h>
+ #include <llvm/IR/Constants.h>
+ #include <llvm/IR/Function.h>
+@@ -44,6 +46,7 @@
+ #include <llvm/IR/Verifier.h>
+ #include <llvm/IRReader/IRReader.h>
+ #include <llvm/Support/FileSystem.h>
++#include <llvm/Support/MemoryBuffer.h>
+ #include <llvm/Support/SourceMgr.h>
+ #include <llvm/Support/ToolOutputFile.h>
+ #include <llvm/Support/raw_ostream.h>
+@@ -414,8 +417,27 @@ LoadArchSemantics(const Arch *arch,
+     LOG(FATAL) << "Cannot find path to " << arch_name
+                << " semantics bitcode file.";
+ 
++  // Another LLVM major's semantics still load; that they lift wrong is UNVERIFIED.
++  auto buffer = llvm::MemoryBuffer::getFile(path->string());
++  if (!buffer)
++    LOG(FATAL) << "Cannot read " << arch_name << " semantics from " << *path
++               << ": " << buffer.getError().message();
++  auto producer = llvm::getBitcodeProducerString(**buffer);
++  if (!producer)
++    LOG(FATAL) << "Refusing " << arch_name << " semantics " << *path
++               << ": no bitcode producer recorded ("
++               << llvm::toString(producer.takeError()) << "); remill uses LLVM "
++               << LLVM_VERSION_STRING;
++  const auto expected = "LLVM" + std::to_string(LLVM_VERSION_MAJOR) + ".";
++  if (producer->rfind(expected, 0) != 0)
++    LOG(FATAL) << "Refusing " << arch_name << " semantics " << *path
++               << ": written by " << *producer << ", but remill uses LLVM "
++               << LLVM_VERSION_STRING;
++
+   DLOG(INFO) << "Loading " << arch_name << " semantics from file " << *path;
+   auto module = LoadModuleFromFile(arch->context, *path);
++  if (!module)
++    LOG(FATAL) << "Cannot load " << arch_name << " semantics from " << *path;
+   arch->PrepareModule(module);
+   arch->InitFromSemanticsModule(module.get());
+   for (auto &func : *module) {

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Refuse to be used with another LLVM major
+
+The installed remillConfig.cmake took any LLVM that find_dependency(LLVM)
+found. remill's static libraries and semantics are built for one major, so
+stop when LLVM_VERSION_MAJOR is not REMILL_LLVM_VERSION, naming both. No
+version goes to find_dependency: with llvm22 22.1.8, find_package(LLVM 22
+CONFIG REQUIRED) stops at "The version found is not compatible with the
+version requested".
+---
+ cmake/remillConfig.cmake.in | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/cmake/remillConfig.cmake.in b/cmake/remillConfig.cmake.in
+index 12f8c0f..38fd8c0 100644
+--- a/cmake/remillConfig.cmake.in
++++ b/cmake/remillConfig.cmake.in
+@@ -24,6 +24,9 @@ find_dependency(XED)
+ find_dependency(glog)
+ find_dependency(gflags)
+ find_dependency(LLVM)
++if(NOT "${LLVM_VERSION_MAJOR}" STREQUAL "${REMILL_LLVM_VERSION}")
++  message(FATAL_ERROR "remill was built with LLVM ${REMILL_LLVM_VERSION}, but find_package(LLVM) found LLVM ${LLVM_VERSION_MAJOR} in ${LLVM_DIR}")
++endif()
+ find_dependency(sleigh COMPONENTS Support Specs)
+ 
+ # Exported Targets

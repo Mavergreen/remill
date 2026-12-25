@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Give consumers the libc++ that libLLVM.dylib uses
+
+A program that linked the installed remill targets with clang22's default
+flags got a private libc++ beside the one libLLVM.dylib loads. It linked
+without a warning, but an std::error_code from
+llvm::MemoryBuffer::getFile("/nonexistent/file") compared unequal to
+std::errc::no_such_file_or_directory. When LLVM is a dylib on Apple, the
+config now makes remill_settings carry libcxx22's libc++.1.dylib and the
+flags that keep the private copy out. It finds libcxx22 when the consumer
+configures: beside remill's prefix, or in REMILL_LIBCXX22_DIR.
+---
+ cmake/remillConfig.cmake.in | 31 +++++++++++++++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+
+diff --git a/cmake/remillConfig.cmake.in b/cmake/remillConfig.cmake.in
+index 38fd8c0..d212e48 100644
+--- a/cmake/remillConfig.cmake.in
++++ b/cmake/remillConfig.cmake.in
+@@ -31,3 +31,34 @@ find_dependency(sleigh COMPONENTS Support Specs)
+ 
+ # Exported Targets
+ include("${CMAKE_CURRENT_LIST_DIR}/remillTargets.cmake")
++
++# remill and libLLVM.dylib pass each other std objects, so whatever links remill must use the libc++
++# libLLVM.dylib uses: libcxx22's shared one. Its rpaths are its own to set.
++if(APPLE AND LLVM_LINK_LLVM_DYLIB AND NOT TARGET remill_libcxx22)
++  if(NOT REMILL_LIBCXX22_DIR)
++    get_filename_component(REMILL_LIBCXX22_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../../libcxx22" ABSOLUTE)
++  endif()
++  if(NOT EXISTS "${REMILL_LIBCXX22_DIR}/lib/libc++.1.dylib")
++    message(FATAL_ERROR "remill needs libcxx22, and there is no ${REMILL_LIBCXX22_DIR}/lib/libc++.1.dylib: install libcxx22 beside remill, or set REMILL_LIBCXX22_DIR to its prefix")
++  endif()
++  if(NOT CMAKE_CXX_COMPILER)
++    message(FATAL_ERROR "find_package(remill) needs the CXX language enabled first")
++  endif()
++  # clang22's default linker, portable-ld, adds a private libc++ to every image. Name the ld64.lld it wraps.
++  set(_remill_link "-nostdlib++")
++  get_filename_component(_remill_cxx "${CMAKE_CXX_COMPILER}" REALPATH)
++  get_filename_component(_remill_cxx_dir "${_remill_cxx}" DIRECTORY)
++  if(EXISTS "${_remill_cxx_dir}/portable-ld")
++    list(APPEND _remill_link "--ld-path=${_remill_cxx_dir}/ld64.lld")
++  endif()
++  # The flags go with the libraries, not in INTERFACE_LINK_OPTIONS: under policy CMP0099's OLD behavior
++  # (a project asking for CMake below 3.17), a static library that links remill PRIVATE passes on its
++  # libraries but not its options, and the dylib without the flags gives a program parts of two libc++s.
++  add_library(remill_libcxx22 INTERFACE IMPORTED)
++  set_target_properties(remill_libcxx22 PROPERTIES
++    INTERFACE_LINK_LIBRARIES "${_remill_link};${REMILL_LIBCXX22_DIR}/lib/libc++.1.dylib")
++  unset(_remill_link)
++  unset(_remill_cxx)
++  unset(_remill_cxx_dir)
++  set_property(TARGET remill_settings APPEND PROPERTY INTERFACE_LINK_LIBRARIES remill_libcxx22)
++endif()

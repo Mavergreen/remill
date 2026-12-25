@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 02:30:26 -0500
+Subject: [PATCH] Install no copy of clang or llvm-link
+
+remill copied the clang that compiled its semantics and the llvm-link
+that linked them into its own bin/. Neither is needed to lift: with
+neither installed, `remill-lift --arch aarch64 --bytes 1f2003d5` exits
+0 and writes IR. The LLVM toolchain comes from its own package.
+---
+ CMakeLists.txt | 10 ----------
+ 1 file changed, 10 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 74e92b0..521e7fa 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -286,16 +286,6 @@ target_link_libraries(remill INTERFACE
+   ${LINKER_END_GROUP}
+ )
+ 
+-#
+-# Also install clang, libllvm and llvm-link
+-#
+-set(INSTALLED_CLANG_NAME "remill-clang-${REMILL_LLVM_VERSION}${CMAKE_EXECUTABLE_SUFFIX}")
+-set(INSTALLED_LLVMLINK_NAME "remill-llvm-link-${REMILL_LLVM_VERSION}${CMAKE_EXECUTABLE_SUFFIX}")
+-
+-InstallExternalTarget("ext_clang" "${CLANG_PATH}" "BIN" "${INSTALLED_CLANG_NAME}")
+-
+-InstallExternalTarget("ext_llvmlink" "${LLVMLINK_PATH}" "BIN" "${INSTALLED_LLVMLINK_NAME}")
+-
+ # additional targets
+ #
+ add_custom_target(semantics)

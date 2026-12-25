@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Keep build paths out of the semantics
+
+llvm-strings showed the source and build directories in the debug info of most
+installed .bc files.
+---
+ cmake/BCCompiler.cmake | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/cmake/BCCompiler.cmake b/cmake/BCCompiler.cmake
+index 9d24ca4..06dc12f 100644
+--- a/cmake/BCCompiler.cmake
++++ b/cmake/BCCompiler.cmake
+@@ -21,6 +21,10 @@ set(DEFAULT_BC_COMPILER_FLAGS
+   -Wno-unused-function -Wgnu-inline-cpp-without-extern
+   -Wno-pass-failed=transform-warning -Wno-packed-non-pod
+   -std=c++17
++
++  # Bitcode records these paths, and it is installed.
++  "-ffile-prefix-map=${PROJECT_SOURCE_DIR}/="
++  -ffile-compilation-dir=.
+ )
+ 
+ get_target_property(LLVMLINK_PATH llvm-link LOCATION)

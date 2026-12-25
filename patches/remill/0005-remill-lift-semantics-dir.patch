@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 02:33:00 -0500
+Subject: [PATCH] Let remill-lift take a semantics directory
+
+-semantics_dir names a directory searched for <arch>.bc before the
+locations built into remill.
+---
+ bin/lift/Lift.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/bin/lift/Lift.cpp b/bin/lift/Lift.cpp
+index 96ea713..123b251 100644
+--- a/bin/lift/Lift.cpp
++++ b/bin/lift/Lift.cpp
+@@ -83,6 +83,9 @@ DEFINE_string(bc_out, "",
+ DEFINE_string(signature, "", "Function signature \"reg_out(reg_in,...)\"");
+ DEFINE_bool(mute_state_escape, false, "Mute state escape");
+ DEFINE_bool(symbolic_regs, false, "Set registers to a symbolic value");
++DEFINE_string(semantics_dir, "",
++              "Directory searched for <arch>.bc before the built-in "
++              "semantics locations.");
+ 
+ using Memory = std::map<uint64_t, uint8_t>;
+ 
+@@ -345,7 +348,12 @@ int main(int argc, char *argv[]) {
+     return EXIT_FAILURE;
+   }
+ 
+-  std::unique_ptr<llvm::Module> module(remill::LoadArchSemantics(arch.get()));
++  std::vector<std::filesystem::path> sem_dirs;
++  if (!FLAGS_semantics_dir.empty()) {
++    sem_dirs.emplace_back(FLAGS_semantics_dir);
++  }
++  std::unique_ptr<llvm::Module> module(
++      remill::LoadArchSemantics(arch.get(), sem_dirs));
+ 
+   const auto mem_ptr_type = arch->MemoryPointerType();
+ 

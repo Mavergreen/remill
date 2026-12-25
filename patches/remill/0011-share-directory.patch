@@ -1,0 +1,325 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] Find semantics and specs from one relocatable directory
+
+remill compiled its build tree's semantics directories into the library, and
+Sleigh's specs came from paths compiled into Sleigh, so remill worked only
+where it was built. Both now come from one share directory: ../share from the
+running executable, or the one remill::SetShareDirectory names. No other place
+is searched, /usr/local/share included. The installed config defines
+REMILL_SHARE_DIR for a program that is installed elsewhere.
+
+A program run from remill's own build tree, as upstream's tests are, must now
+call SetShareDirectory or pass directories to LoadArchSemantics.
+---
+ CMakeLists.txt              |  16 -------
+ bin/lift/Lift.cpp           |   4 +-
+ cmake/remillConfig.cmake.in |   6 +++
+ include/remill/BC/Util.h    |  25 ++++++--
+ lib/Arch/Sleigh/Arch.cpp    |  14 ++++--
+ lib/BC/Util.cpp             | 103 ++++++++++++++++----------------------------
+ 6 files changed, 77 insertions(+), 91 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 521e7fa..7c8bfc4 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -68,12 +68,6 @@ set(REMILL_LLVM_VERSION "${LLVM_MAJOR_VERSION}")
+ 
+ message(STATUS "Remill LLVM version: ${REMILL_LLVM_VERSION}")
+ set(REMILL_INSTALL_SEMANTICS_DIR "${CMAKE_INSTALL_PREFIX}/${REMILL_INSTALL_SHARE_DIR}/remill/${REMILL_LLVM_VERSION}/semantics" CACHE PATH "Directory into which semantics are installed")
+-set(REMILL_BUILD_SEMANTICS_DIR_X86 "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/X86/Runtime")
+-set(REMILL_BUILD_SEMANTICS_DIR_AARCH32 "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/AArch32/Runtime")
+-set(REMILL_BUILD_SEMANTICS_DIR_AARCH64 "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/AArch64/Runtime")
+-set(REMILL_BUILD_SEMANTICS_DIR_SPARC32 "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/SPARC32/Runtime")
+-set(REMILL_BUILD_SEMANTICS_DIR_SPARC64 "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/SPARC64/Runtime")
+-set(REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR "${CMAKE_CURRENT_BINARY_DIR}/lib/Arch/PPC/Runtime")
+ set(REMILL_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include")
+ set(REMILL_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/lib")
+ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/BCCompiler.cmake")
+@@ -215,16 +209,6 @@ else()
+   endif()
+ endif()
+ 
+-target_compile_definitions(remill_settings INTERFACE
+-  "REMILL_INSTALL_SEMANTICS_DIR=\"${REMILL_INSTALL_SEMANTICS_DIR}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_X86=\"${REMILL_BUILD_SEMANTICS_DIR_X86}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_AARCH32=\"${REMILL_BUILD_SEMANTICS_DIR_AARCH32}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_AARCH64=\"${REMILL_BUILD_SEMANTICS_DIR_AARCH64}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_SPARC32=\"${REMILL_BUILD_SEMANTICS_DIR_SPARC32}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_SPARC64=\"${REMILL_BUILD_SEMANTICS_DIR_SPARC64}\""
+-  "REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR=\"${REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR}\""
+-)
+-
+ if(REMILL_FETCH_SLEIGH)
+   if(SLEIGH_EXECUTABLE)
+     set(sleigh_compiler "${SLEIGH_EXECUTABLE}")
+diff --git a/bin/lift/Lift.cpp b/bin/lift/Lift.cpp
+index 8af2b09..f86ab36 100644
+--- a/bin/lift/Lift.cpp
++++ b/bin/lift/Lift.cpp
+@@ -87,8 +87,8 @@ DEFINE_string(signature, "", "Function signature \"reg_out(reg_in,...)\"");
+ DEFINE_bool(mute_state_escape, false, "Mute state escape");
+ DEFINE_bool(symbolic_regs, false, "Set registers to a symbolic value");
+ DEFINE_string(semantics_dir, "",
+-              "Directory searched for <arch>.bc before the built-in "
+-              "semantics locations.");
++              "Directory searched for <arch>.bc before ../share/remill/<LLVM "
++              "major>/semantics from this program.");
+ 
+ using Memory = std::map<uint64_t, uint8_t>;
+ 
+diff --git a/cmake/remillConfig.cmake.in b/cmake/remillConfig.cmake.in
+index 2a6a0ce..0839631 100644
+--- a/cmake/remillConfig.cmake.in
++++ b/cmake/remillConfig.cmake.in
+@@ -32,6 +32,12 @@ find_dependency(sleigh COMPONENTS Support Specs)
+ # Exported Targets
+ include("${CMAKE_CURRENT_LIST_DIR}/remillTargets.cmake")
+ 
++# Where this remill's semantics and Sleigh specs are. A program that is not installed beside them passes
++# the macro to remill::SetShareDirectory before it calls remill::Arch::Get.
++get_filename_component(REMILL_SHARE_DIR "${CMAKE_CURRENT_LIST_DIR}/../../../share" ABSOLUTE)
++set_property(TARGET remill APPEND PROPERTY INTERFACE_COMPILE_DEFINITIONS
++  "REMILL_SHARE_DIR=\"${REMILL_SHARE_DIR}\"")
++
+ # remill and libLLVM.dylib pass each other std objects, so whatever links remill must use the libc++
+ # libLLVM.dylib uses: libcxx22's shared one. Its rpaths are its own to set.
+ if(APPLE AND LLVM_LINK_LLVM_DYLIB AND NOT TARGET remill_libcxx22)
+diff --git a/include/remill/BC/Util.h b/include/remill/BC/Util.h
+index 0b07926..f3b6528 100644
+--- a/include/remill/BC/Util.h
++++ b/include/remill/BC/Util.h
+@@ -176,6 +176,25 @@ std::optional<std::string> VerifyFunctionMsg(llvm::Function *func);
+ std::unique_ptr<llvm::Module>
+ LoadModuleFromFile(llvm::LLVMContext *context, std::filesystem::path file_name);
+ 
++// The directory that holds remill's data files: semantics in
++// `remill/<LLVM major>/semantics` below it, and Sleigh's processor specs in
++// `sleigh/specfiles`. By default it is `../share` from the directory of the
++// running executable, as in an installed remill.
++std::filesystem::path ShareDirectory();
++
++// Make `dir` the share directory. A program that is not installed beside
++// remill's `share` calls this first: `Arch::Get` already reads specs. Nothing
++// guards the setting, so call it before any other thread uses remill. A relative
++// `dir` starts at the directory of the running executable, not at the current
++// directory.
++//
++// `find_package(remill)` defines `REMILL_SHARE_DIR`, the share directory of the
++// remill it found, for whatever links `remill`. That is an absolute path on the
++// machine that configured the program, and wrong where remill is installed
++// elsewhere on the machine that runs it. A program that goes to other machines
++// passes a path relative to its executable, such as "../../remill/share".
++void SetShareDirectory(const std::filesystem::path &dir);
++
+ // Loads the semantics for the `arch`-specific machine, i.e. the machine of the
+ // code that we want to lift.
+ std::unique_ptr<llvm::Module> LoadArchSemantics(const Arch *arch);
+@@ -193,11 +212,11 @@ bool StoreModuleIRToFile(llvm::Module *module, std::string_view file_name,
+                          bool allow_failure = false);
+ 
+ // Find a semantics bitcode file for the architecture `arch`.
+-// Default compile-time created list of directories is searched.
++// The semantics directory below `ShareDirectory()` is searched.
+ std::optional<std::filesystem::path>
+ FindSemanticsBitcodeFile(std::string_view arch);
+-// List of directories to search is provided as second argument - default compile time
+-// created list is used as fallback only if `fallback_to_defaults` is set.
++// List of directories to search is provided as second argument - the semantics directory
++// below `ShareDirectory()` is used as fallback only if `fallback_to_defaults` is set.
+ // A "shallow" search happens, searching for file `arch` + ".bc".
+ std::optional<std::filesystem::path>
+ FindSemanticsBitcodeFile(std::string_view arch,
+diff --git a/lib/Arch/Sleigh/Arch.cpp b/lib/Arch/Sleigh/Arch.cpp
+index 6b79c41..6fd86c2 100644
+--- a/lib/Arch/Sleigh/Arch.cpp
++++ b/lib/Arch/Sleigh/Arch.cpp
+@@ -20,6 +20,7 @@
+ #include <glog/logging.h>
+ #include <remill/Arch/Name.h>
+ #include <remill/BC/SleighLifter.h>
++#include <remill/BC/Util.h>
+ 
+ namespace remill::sleigh {
+ 
+@@ -89,10 +90,14 @@ SingleInstructionSleighContext::SingleInstructionSleighContext(
+ 
+   auto guard = Arch::Lock(ArchName::kArchX86_SLEIGH);
+ 
++  const std::vector<std::filesystem::path> spec_dirs = {ShareDirectory() /
++                                                        "sleigh" / "specfiles"};
+   const std::optional<std::filesystem::path> sla_path =
+-      ::sleigh::FindSpecFile(sla_name.c_str());
++      ::sleigh::FindSpecFile(sla_name, spec_dirs);
+   if (!sla_path) {
+-    LOG(FATAL) << "Couldn't find required spec file: " << sla_name << '\n';
++    LOG(FATAL) << "Couldn't find required spec file: " << sla_name << " in "
++               << spec_dirs.front()
++               << "; remill::SetShareDirectory names another share directory";
+   }
+   LOG(INFO) << "Using spec at: " << sla_path->string();
+ 
+@@ -100,10 +105,11 @@ SingleInstructionSleighContext::SingleInstructionSleighContext(
+   ElementId::initialize();
+ 
+ 
+-  auto pspec_path = ::sleigh::FindSpecFile(pspec_name.c_str());
++  auto pspec_path = ::sleigh::FindSpecFile(pspec_name, spec_dirs);
+ 
+   if (!pspec_path) {
+-    LOG(FATAL) << "Couldn't find required pspec file: " << pspec_name << '\n';
++    LOG(FATAL) << "Couldn't find required pspec file: " << pspec_name << " in "
++               << spec_dirs.front();
+   }
+   LOG(INFO) << "Using pspec at: " << pspec_path->string();
+ 
+diff --git a/lib/BC/Util.cpp b/lib/BC/Util.cpp
+index 4597d36..46e16e8 100644
+--- a/lib/BC/Util.cpp
++++ b/lib/BC/Util.cpp
+@@ -396,6 +396,36 @@ llvm::GlobalVariable *FindGlobaVariable(llvm::Module *module,
+   return module->getGlobalVariable(name, true);
+ }
+ 
++namespace {
++
++// Set by `SetShareDirectory`; empty means the default.
++std::filesystem::path gShareDirectory;
++
++std::filesystem::path ExecutableDirectory() {
++  static int anchor;
++  return std::filesystem::path(
++             llvm::sys::fs::getMainExecutable(nullptr, &anchor))
++      .parent_path();
++}
++
++std::filesystem::path DefaultSemanticsDirectory() {
++  return ShareDirectory() / "remill" / std::to_string(LLVM_VERSION_MAJOR) /
++         "semantics";
++}
++
++}  // namespace
++
++std::filesystem::path ShareDirectory() {
++  if (!gShareDirectory.empty()) {
++    return gShareDirectory;
++  }
++  return (ExecutableDirectory() / "../share").lexically_normal();
++}
++
++void SetShareDirectory(const std::filesystem::path &dir) {
++  gShareDirectory = (ExecutableDirectory() / dir).lexically_normal();
++}
++
+ // Loads the semantics for the `arch`-specific machine, i.e. the machine of the
+ // code that we want to lift.
+ std::unique_ptr<llvm::Module> LoadArchSemantics(const Arch *arch) {
+@@ -407,15 +437,17 @@ LoadArchSemantics(const Arch *arch,
+                   const std::vector<std::filesystem::path> &sem_dirs) {
+   auto arch_name = GetArchName(arch->arch_name);
+ 
+-  // If `sem_dirs` does not contain the dir, fallback to compiled in paths.
++  // If `sem_dirs` does not contain the dir, fallback to the share directory.
+   auto path = FindSemanticsBitcodeFile(arch_name, sem_dirs, true);
+ 
+   // TODO(lukas): We can propagate error up, but we should first check each callsite
+   //              properly checks for possible error (this could not return pointer
+   //              without value before).
+   if (!path)
+-    LOG(FATAL) << "Cannot find path to " << arch_name
+-               << " semantics bitcode file.";
++    LOG(FATAL) << "Cannot find " << arch_name << ".bc in "
++               << DefaultSemanticsDirectory()
++               << (sem_dirs.empty() ? "" : " or the directories given")
++               << "; remill::SetShareDirectory names another share directory";
+ 
+   // Another LLVM major's semantics still load; that they lift wrong is UNVERIFIED.
+   auto buffer = llvm::MemoryBuffer::getFile(path->string());
+@@ -571,69 +603,8 @@ bool StoreModuleIRToFile(llvm::Module *module, std::string_view file_name_,
+ 
+ namespace {
+ 
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_X86
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_X86` must be defined to support X86 and AMD64 architectures."
+-#  define REMILL_BUILD_SEMANTICS_DIR_X86
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_X86
+-
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_AARCH32
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_AARCH32` must be defined to support AArch64 architecture."
+-#  define REMILL_BUILD_SEMANTICS_DIR_AARCH32
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_AARCH32
+-
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_AARCH64
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_AARCH64` must be defined to support AArch64 architecture."
+-#  define REMILL_BUILD_SEMANTICS_DIR_AARCH64
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_AARCH64
+-
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_SPARC32
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_SPARC32` must be defined to support the SPARC32 architectures."
+-#  define REMILL_BUILD_SEMANTICS_DIR_SPARC32
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_SPARC32
+-
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_SPARC64
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_SPARC64` must be defined to support the SPARC64 architectures."
+-#  define REMILL_BUILD_SEMANTICS_DIR_SPARC64
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_SPARC64
+-
+-#ifndef REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR
+-#  error \
+-      "Macro `REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR` must be defined to support the PPC64_32ADDR architectures."
+-#  define REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR
+-#endif  // REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR
+-
+-#ifndef REMILL_INSTALL_SEMANTICS_DIR
+-#  error "Macro `REMILL_INSTALL_SEMANTICS_DIR` must be defined."
+-#  define REMILL_INSTALL_SEMANTICS_DIR
+-#endif  // REMILL_INSTALL_SEMANTICS_DIR
+-
+-#define _S(x) #x
+-#define S(x) _S(x)
+-#define MAJOR_MINOR S(LLVM_VERSION_MAJOR) "." S(LLVM_VERSION_MINOR)
+-
+ using paths_t = std::vector<std::filesystem::path>;
+ 
+-const paths_t &DefaultSemanticsSearchPaths() {
+-  static const paths_t paths = {
+-      REMILL_BUILD_SEMANTICS_DIR_X86,
+-      REMILL_BUILD_SEMANTICS_DIR_AARCH32,
+-      REMILL_BUILD_SEMANTICS_DIR_AARCH64,
+-      REMILL_BUILD_SEMANTICS_DIR_SPARC32,
+-      REMILL_BUILD_SEMANTICS_DIR_SPARC64,
+-      REMILL_BUILD_SEMANTICS_DIR_PPC64_32ADDR,
+-      REMILL_INSTALL_SEMANTICS_DIR,
+-      "/usr/local/share/remill/" MAJOR_MINOR "/semantics",
+-      "/usr/share/remill/" MAJOR_MINOR "/semantics",
+-      "/share/remill/" MAJOR_MINOR "/semantics",
+-  };
+-  return paths;
+-}
+-
+ using maybe_path_t = std::optional<std::filesystem::path>;
+ 
+ maybe_path_t IsSemanticsBitcodeFile(std::filesystem::path dir,
+@@ -661,13 +632,13 @@ maybe_path_t FindSemanticsBitcodeFile(std::string_view arch,
+   }
+ 
+   if (fallback_to_defaults)
+-    return _FindSemanticsBitcodeFile(arch, DefaultSemanticsSearchPaths());
++    return _FindSemanticsBitcodeFile(arch, {DefaultSemanticsDirectory()});
+ 
+   return {};
+ }
+ 
+ maybe_path_t FindSemanticsBitcodeFile(std::string_view arch) {
+-  return _FindSemanticsBitcodeFile(arch, DefaultSemanticsSearchPaths());
++  return _FindSemanticsBitcodeFile(arch, {DefaultSemanticsDirectory()});
+ }
+ 
+ 

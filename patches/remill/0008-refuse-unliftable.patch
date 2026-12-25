@@ -1,0 +1,157 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 03:24:37 -0500
+Subject: [PATCH] Refuse what remill-lift cannot lift
+
+remill-lift wrote IR and exited 0 for an instruction it could not
+lift. `remill-lift --arch amd64 --bytes 06` (PUSH ES, which remill's
+amd64 decoder rejects: the trace it wrote never advanced the PC) and
+`--bytes 660f3a0bc000c3` (ROUNDSD, which decodes but has no semantics)
+each printed nothing, exited 0 and wrote a trace that ends in a call
+of __remill_error. Its user had no sign the lift stopped short.
+
+The trace lifter now tells its TraceManager about each instruction it
+could not lift, before it ends the trace there as it always has; by
+default the manager ignores it. remill-lift's manager collects them,
+and remill-lift names each one on stderr, with its address and bytes,
+and exits nonzero without writing IR. `--bytes 06` now prints
+"remill-lift: cannot decode the instruction at 0x1000 (bytes 06)", and
+`--arch amd64_avx --bytes c4e3790bc000c3` (VROUNDSD) prints
+"remill-lift: no semantics for VROUNDSD_XMMdq_XMMdq_XMMq_IMMb at
+0x1000 (bytes c4e3790bc000)"; each exits 1. Instructions that decode
+and have semantics that trap, such as UD2, still lift: `--bytes
+0f0b0f0b` exits 0 with a call of __remill_error.
+---
+ bin/lift/Lift.cpp               | 35 +++++++++++++++++++++++++++++++++
+ include/remill/BC/TraceLifter.h |  9 +++++++++
+ lib/BC/TraceLifter.cpp          |  7 +++++++
+ 3 files changed, 51 insertions(+)
+
+diff --git a/bin/lift/Lift.cpp b/bin/lift/Lift.cpp
+index 123b251..8af2b09 100644
+--- a/bin/lift/Lift.cpp
++++ b/bin/lift/Lift.cpp
+@@ -45,12 +45,15 @@
+ #include <cstdint>
+ #include <fstream>
+ #include <functional>
++#include <iomanip>
+ #include <iostream>
+ #include <map>
+ #include <memory>
+ #include <sstream>
+ #include <string>
++#include <string_view>
+ #include <system_error>
++#include <vector>
+ 
+ DEFINE_string(os, REMILL_OS,
+               "Operating system name of the code being "
+@@ -180,6 +183,29 @@ struct SimpleTraceManager : remill::TraceManager {
+     return remill::TraceManager::GetLiftedTraceDeclaration(addr);
+   }
+ 
++  // One line for each instruction that could not be lifted.
++  std::vector<std::string> unlifted;
++
++  void ReportUnliftedInstruction(const remill::Instruction &inst,
++                                 std::string_view bytes,
++                                 remill::LiftStatus status) override {
++    std::stringstream ss;
++    if (status == remill::kLiftedInvalidInstruction) {
++      ss << "cannot decode the instruction";
++    } else if (status == remill::kLiftedUnsupportedInstruction) {
++      ss << "no semantics for " << inst.function;
++    } else {
++      ss << "cannot lift " << inst.function;
++    }
++    ss << " at 0x" << std::hex << inst.pc << " (bytes ";
++    for (auto b : bytes) {
++      ss << std::setw(2) << std::setfill('0')
++         << (static_cast<unsigned>(b) & 0xFFu);
++    }
++    ss << ")";
++    unlifted.push_back(ss.str());
++  }
++
+   // Try to read an executable byte of memory. Returns `true` of the byte
+   // at address `addr` is executable and readable, and updates the byte
+   // pointed to by `byte` with the read value.
+@@ -376,6 +402,15 @@ int main(int argc, char *argv[]) {
+   // `module`.
+   trace_lifter.Lift(FLAGS_entry_address);
+ 
++  // Lifted code that stops at an error where the input had an instruction
++  // would be wrong, so write none.
++  if (!manager.unlifted.empty()) {
++    for (const auto &line : manager.unlifted) {
++      std::cerr << "remill-lift: " << line << std::endl;
++    }
++    return EXIT_FAILURE;
++  }
++
+   // Remove llvm.compiler.used to not preserve unused semantics
+   auto compilerUsed = module->getGlobalVariable("llvm.compiler.used", true);
+   if (compilerUsed != nullptr) {
+diff --git a/include/remill/BC/TraceLifter.h b/include/remill/BC/TraceLifter.h
+index ce34c04..73c7cc2 100644
+--- a/include/remill/BC/TraceLifter.h
++++ b/include/remill/BC/TraceLifter.h
+@@ -19,6 +19,7 @@
+ #include <remill/BC/Lifter.h>
+ 
+ #include <functional>
++#include <string_view>
+ #include <unordered_map>
+ 
+ namespace remill {
+@@ -79,6 +80,14 @@ class TraceManager {
+   // at address `addr` is executable and readable, and updates the byte
+   // pointed to by `byte` with the read value.
+   virtual bool TryReadExecutableByte(uint64_t addr, uint8_t *byte) = 0;
++
++  // Called for each instruction the trace lifter could not lift, because it
++  // did not decode or has no semantics, before ending the trace there with a
++  // call of `__remill_error`. `bytes` are the instruction's bytes or, if it did
++  // not decode, those read at its address. By default this does nothing.
++  virtual void ReportUnliftedInstruction(const Instruction &inst,
++                                         std::string_view bytes,
++                                         LiftStatus status);
+ };
+ 
+ // Implements a recursive decoder that lifts a trace of instructions to bitcode.
+diff --git a/lib/BC/TraceLifter.cpp b/lib/BC/TraceLifter.cpp
+index f4a4dbb..9ed7765 100644
+--- a/lib/BC/TraceLifter.cpp
++++ b/lib/BC/TraceLifter.cpp
+@@ -52,6 +52,9 @@ void TraceManager::ForEachDevirtualizedTarget(
+   // Must be extended.
+ }
+ 
++void TraceManager::ReportUnliftedInstruction(const Instruction &,
++                                             std::string_view, LiftStatus) {}
++
+ // Figure out the name for the trace starting at address `addr`.
+ std::string TraceManager::TraceName(uint64_t addr) {
+   std::stringstream ss;
+@@ -353,6 +356,8 @@ bool TraceLifter::Impl::Lift(
+       auto lift_status =
+           inst.GetLifter()->LiftIntoBlock(inst, block, state_ptr);
+       if (kLiftedInstruction != lift_status) {
++        manager.ReportUnliftedInstruction(
++            inst, inst.bytes.empty() ? inst_bytes : inst.bytes, lift_status);
+         AddTerminatingTailCall(block, intrinsics->error, *intrinsics);
+         continue;
+       }
+@@ -385,6 +390,8 @@ bool TraceLifter::Impl::Lift(
+         lift_status = delayed_inst.GetLifter()->LiftIntoBlock(
+             delayed_inst, into_block, state_ptr, true /* is_delayed */);
+         if (kLiftedInstruction != lift_status) {
++          manager.ReportUnliftedInstruction(delayed_inst, delayed_inst.bytes,
++                                            lift_status);
+           AddTerminatingTailCall(block, intrinsics->error, *intrinsics);
+         }
+       };
+-- 
+2.56.1
+

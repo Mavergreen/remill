@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 02:30:19 -0500
+Subject: [PATCH] Build the test runner only with testing
+
+test_runner_lib includes gtest/gtest.h: with testing off, the build
+stopped at "TestRunner.cpp:18:10: fatal error: 'gtest/gtest.h' file not
+found". `grep -rn test-runner --include=CMakeLists.txt` finds it linked
+only by bin/differential_tester_x86, tests/PPC and tests/Thumb, which
+are all built only with testing on.
+---
+ CMakeLists.txt | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f9878c6..74e92b0 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -301,7 +301,9 @@ InstallExternalTarget("ext_llvmlink" "${LLVMLINK_PATH}" "BIN" "${INSTALLED_LLVML
+ add_custom_target(semantics)
+ 
+ # shared JIT tools
+-add_subdirectory(test_runner_lib)
++if(REMILL_ENABLE_TESTING)
++  add_subdirectory(test_runner_lib)
++endif()
+ 
+ # tools
+ add_subdirectory(bin)

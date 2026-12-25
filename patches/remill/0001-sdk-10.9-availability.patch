@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Wed, 23 Dec 2026 02:30:19 -0500
+Subject: [PATCH] Build with the Mac OS X 10.9 SDK
+
+The 10.9 SDK has no os/availability.h: `ls
+$SDKROOT/usr/include/os/availability.h` says "No such file or
+directory", and the build stopped at "Compat.cpp:38:12: fatal error:
+'os/availability.h' file not found". Without the include, Compat.cpp
+builds.
+
+Against that SDK the futimens shim below compiles out, because
+AvailabilityMacros.h never defines MAC_OS_X_VERSION_10_13 (`grep -c
+MAC_OS_X_VERSION_10_13` gives 0). `llvm-nm libremill_os.a` lists only
+___dummy_symbol_compat_cpp for Compat.cpp.o, and `llvm-nm remill-lift-22`
+shows _futimens and _utimensat coming from clang22's recaulk
+(___recaulk_impl_futimens).
+---
+ lib/OS/Compat.cpp | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/lib/OS/Compat.cpp b/lib/OS/Compat.cpp
+index f1f0e1b..87750de 100644
+--- a/lib/OS/Compat.cpp
++++ b/lib/OS/Compat.cpp
+@@ -35,7 +35,6 @@
+ 
+ #if defined(__APPLE__)
+ #  include <Availability.h>
+-#  include <os/availability.h>
+ #  include <sys/syslimits.h>
+ #elif defined(__linux__)
+ #  include <linux/limits.h>
