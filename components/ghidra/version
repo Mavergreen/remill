@@ -1,0 +1,4 @@
+REPO=https://github.com/NationalSecurityAgency/ghidra.git
+REF=master
+DIGEST=80ccdadeba79cd42fb0b85796b55952e0f79f323
+SHA256=7cc7e5fbf89f0b2f1050d54245b97edcb9a20feaec35d382e682621cdd952c2f

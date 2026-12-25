@@ -1,0 +1,4 @@
+REPO=https://github.com/google/glog.git
+REF=v0.7.1
+DIGEST=7b134a5c82c0c0b5698bb6bf7a835b230c5638e4
+SHA256=9c48c7c631be5af3502a19d06ebdb5c2f67d8d0bf216f896848089c1792e6193
