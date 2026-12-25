@@ -1,0 +1,75 @@
+name: pins-bot
+
+# spec: tests/test-pins-bot.sh and INGREDIENTS.md "Tracking" -- on Renovate's branches this writes the
+#       pins Renovate cannot: each moved source's SHA256, and the sleigh, XED, mbuild and Ghidra that a
+#       moved remill names. The pins job reads upstream's bytes and can write nothing; the push job reads
+#       none of them, and pushes as the pins bot's App, whose push starts release.yml.
+
+on:
+  push:
+    branches: ['renovate/**']
+
+permissions: {}
+
+concurrency:
+  group: pins-bot-${{ github.ref }}${{ github.actor == 'mavergreen-pins-bot[bot]' && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+jobs:
+  pins:
+    if: github.actor != 'mavergreen-pins-bot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      pins: ${{ steps.pin.outputs.pins }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: The pins that moved and are not right yet
+        id: pin
+        run: |
+          set -eu
+          pins="$(sh build/pin-sources.sh fill origin/main)"
+          printf '%s\n' "$pins"
+          # shellcheck disable=SC2086  # four words a source, put on one line
+          set -- $pins
+          echo "pins=$*" >> "$GITHUB_OUTPUT"
+
+  push:
+    needs: pins
+    if: needs.pins.outputs.pins != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: The pins bot's App token, for this repository's contents alone
+        id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.PINS_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.PINS_BOT_PRIVATE_KEY }}
+          permission-contents: write
+      - uses: actions/checkout@v7
+        with:
+          token: ${{ steps.app.outputs.token }}
+      - name: Commit the pins to the branch
+        env:
+          PINS: ${{ needs.pins.outputs.pins }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -eu
+          # shellcheck disable=SC2086  # apply refuses any word of another shape
+          applied="$(sh build/pin-sources.sh apply $PINS)"
+          [ "$applied" = changed ] || { echo "the pins already hold it"; exit 0; }
+          git -c user.name='mavergreen-pins-bot[bot]' -c user.email='342268518+mavergreen-pins-bot[bot]@users.noreply.github.com' \
+            commit -q -m 'chore(pins): the sources that moved, and what they name' \
+            -m 'Written by .github/workflows/pins-bot.yml: build/pin-sources.sh found each tarball to hold its commit, and took from remill and sleigh the pins that move with them.' \
+            components
+          git push origin "HEAD:refs/heads/$BRANCH"

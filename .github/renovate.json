@@ -1,0 +1,124 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>Mavergreen/shipyard"
+  ],
+  "gitIgnoredAuthors": [
+    "342268518+mavergreen-pins-bot[bot]@users.noreply.github.com"
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "remill, the upstream: a release tag vX.Y.Z, here without its v.",
+      "managerFilePatterns": [
+        "/^UPSTREAM_VERSION$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "lifting-bits/remill",
+      "datasourceTemplate": "github-tags",
+      "extractVersionTemplate": "^v(?<version>\\d+\\.\\d+\\.\\d+)$",
+      "versioningTemplate": "semver"
+    },
+    {
+      "customType": "regex",
+      "description": "remill's source pin: the same release as UPSTREAM_VERSION, as its tag and commit.",
+      "managerFilePatterns": [
+        "/^components/remill/version$/"
+      ],
+      "matchStrings": [
+        "REPO=(?<packageName>\\S+?)\\.git\\s+REF=(?<currentValue>\\S+)\\s+DIGEST=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "depNameTemplate": "lifting-bits/remill",
+      "datasourceTemplate": "git-refs",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "glog: release tags vX.Y.Z and their commits; release candidates are not versions.",
+      "managerFilePatterns": [
+        "/^components/glog/version$/"
+      ],
+      "matchStrings": [
+        "REPO=(?<packageName>\\S+?)\\.git\\s+REF=(?<currentValue>\\S+)\\s+DIGEST=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "gflags: a commit on the branch REF names. Only DIGEST moves.",
+      "managerFilePatterns": [
+        "/^components/gflags/version$/"
+      ],
+      "matchStrings": [
+        "REPO=(?<packageName>\\S+?)\\.git\\s+REF=(?<currentValue>\\S+)\\s+DIGEST=(?<currentDigest>[0-9a-f]{40})"
+      ],
+      "datasourceTemplate": "git-refs"
+    },
+    {
+      "customType": "regex",
+      "description": "llvm22, which remill links, and clang22, which compiles its semantics: bare release tags of sibling line repos, so -mavericks.N must compare N. Each repo stays on LLVM 22, and the preset groups the two with every Mavergreen release.",
+      "managerFilePatterns": [
+        "/^components/llvm22/version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "Mavergreen/llvm-22",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "clang22: see llvm22 above.",
+      "managerFilePatterns": [
+        "/^components/clang22/version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "Mavergreen/clang-22",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "ninja, for the 10.9 acceptance job's test-consumer.sh alone; -mavericks.N must compare N.",
+      "managerFilePatterns": [
+        "/^components/ninja/version$/"
+      ],
+      "matchStrings": [
+        "^(?<currentValue>\\S+)\\s*$"
+      ],
+      "depNameTemplate": "Mavergreen/ninja",
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "UPSTREAM_VERSION and components/remill/version name one release and move in one PR; tests/test-renovate-config.sh fails it if they disagree.",
+      "matchDepNames": [
+        "lifting-bits/remill"
+      ],
+      "groupName": "remill upstream release",
+      "prBodyNotes": [
+        "remill names its sleigh, XED and mbuild, and that sleigh its Ghidra: none has a manager, and the pins bot commits what they name to this branch. If `tests/test-fetch-upstreams.sh` then says that `patches/ghidra/` is not a copy of upstream's patches, refresh it by hand."
+      ]
+    },
+    {
+      "description": "Renovate moves REF and DIGEST in a source's components/<name>/version but cannot write SHA256, the digest of GitHub's tarball of that commit; the pins bot does, with build/pin-sources.sh, after checking that the tarball holds exactly the commit's tree.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDatasources": [
+        "git-refs"
+      ],
+      "prBodyNotes": [
+        "The pins bot commits the new SHA256 to this branch (`.github/workflows/pins-bot.yml`); `release.yml`'s pins job is red until it has."
+      ]
+    }
+  ]
+}
