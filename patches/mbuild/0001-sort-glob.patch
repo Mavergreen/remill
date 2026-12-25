@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 12:00:00 -0500
+Subject: [PATCH] List files in the same order on every host
+
+glob.glob returns the file system's order, and XED puts its generated sources
+into libxed.a in the order mbuild lists them. So the same sources gave two
+hosts the same objects in differently ordered archives, and a differently laid
+out remill-lift.
+---
+ mbuild/util.py | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/mbuild/util.py b/mbuild/util.py
+--- a/mbuild/util.py
++++ b/mbuild/util.py
+@@ -405,7 +405,7 @@ def glob(*s):
+         t = join(*s)
+     else:
+         t = s[0]
+-    return posix_slashes(glob.glob(t))
++    return posix_slashes(sorted(glob.glob(t)))
+ 
+ def cond_add_quotes(s):
+    """If there are spaces in the input string s, put quotes around the
