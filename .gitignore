@@ -1,0 +1,7 @@
+.superpowers/
+/VERSION
+.idea/
+CMakeUserPresets.json
+/dist/
+*.pkg
+*.tar.gz

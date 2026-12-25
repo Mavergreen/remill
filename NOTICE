@@ -1,0 +1,32 @@
+Remill for Mavericks
+https://github.com/Mavergreen/remill
+
+This product is remill, built for Mac OS X 10.9 with the changes in this
+repository's patches/ directory. Remill is Copyright Trail of Bits, Inc. and is
+distributed under the Apache License 2.0, as are those changes (see LICENSE).
+
+It includes these works. The licence of each is in licenses/, in a directory
+with its name:
+
+  remill    Apache License 2.0
+  xed       Intel XED, Apache License 2.0
+  gflags    BSD 3-clause
+  glog      BSD 3-clause
+  sleigh    Trail of Bits' build of Ghidra's Sleigh library, Apache License 2.0,
+            changed as patches/sleigh/ shows
+  ghidra    Ghidra's decompiler library and processor specifications, Apache
+            License 2.0, changed as patches/ghidra/ shows; see also its NOTICE
+  recaulk   Recaulk, https://github.com/Mavergreen/recaulk, ISC. clang22 links
+            parts of it into remill-lift, to supply or fix system functions
+
+The standalone archive also includes these, each with its licence beside it, and
+the package requires them instead:
+
+  deps/llvm22    LLVM, Apache License 2.0 with LLVM Exceptions
+  deps/libcxx22  LLVM's libc++ and libc++abi, Apache License 2.0 with LLVM
+                 Exceptions
+
+Both of those hold parts of Recaulk too, some of them from MacPorts'
+legacy-support (https://github.com/macports/macports-legacy-support, MIT), and
+some of those from Apple sources under the Apple Public Source License 2.0,
+whose notices, saying where the source is, are in the libraries themselves.
