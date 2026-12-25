@@ -1,0 +1,269 @@
+name: release
+
+# spec: INGREDIENTS.md "Building the Mac slice on Linux" -- remill for Mac OS X 10.9 x86_64, built and
+#       packaged on Linux, checked there as far as a Linux host can, then installed and run on 10.9.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      local_release:
+        description: "Publish a packaging-only .N+1 even though this declared state is released"
+        type: boolean
+        default: false
+      reconcile:
+        description: "Set by the nightly reconcile backstop; decided like a push"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: >-
+    release-${{ (github.event_name == 'pull_request' || github.event_name == 'push' && github.ref == 'refs/heads/main') && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  version-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      publish: ${{ steps.decide.outputs.publish }}
+      mode: ${{ steps.decide.outputs.mode }}
+      as_main_publish: ${{ steps.decide.outputs.as_main_publish }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - id: decide
+        env:
+          LOCAL_RELEASE: ${{ inputs.local_release }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          sh "$SHIPYARD_SCRIPTS/release-decision.sh" --product remill --repo "$GITHUB_REPOSITORY" > "$RUNNER_TEMP/decision"
+          cat "$RUNNER_TEMP/decision"
+          echo "::notice title=release decision::$(tr '\n' ' ' < "$RUNNER_TEMP/decision")"
+          get() { sed -n "s/^$1=//p" "$2"; }
+          version="$(get version "$RUNNER_TEMP/decision")"
+          publish="$(get publish "$RUNNER_TEMP/decision")"
+          mode="$(get mode "$RUNNER_TEMP/decision")"
+          as_main_publish=no
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            publish=no   # a green pull request means merging it publishes, so it is held to what main would decide
+            sh "$SHIPYARD_SCRIPTS/release-decision.sh" --product remill --repo "$GITHUB_REPOSITORY" --as-main > "$RUNNER_TEMP/as-main"
+            cat "$RUNNER_TEMP/as-main"
+            as_main_publish="$(get as_main_publish "$RUNNER_TEMP/as-main")"
+            sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product remill --version "$(get as_main_version "$RUNNER_TEMP/as-main")" \
+              --sha "$GITHUB_SHA" --mode "$(get as_main_mode "$RUNNER_TEMP/as-main")" --publishing no --if-merged-publishes "$as_main_publish"
+          else
+            sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product remill --version "$version" --sha "$GITHUB_SHA" \
+              --mode "$mode" --publishing "$publish"
+          fi
+          { echo "version=$version"; echo "publish=$publish"; echo "mode=$mode"; echo "as_main_publish=$as_main_publish"; } >> "$GITHUB_OUTPUT"
+
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Each source pin that moved since main is whole, and is what its parent names
+        run: |
+          set -eu
+          stale="$(sh build/pin-sources.sh fill origin/main)"
+          [ -z "$stale" ] || { printf '::error::components/*/version should hold (name, REF, DIGEST, SHA256):\n%s\n' "$stale"; exit 1; }
+
+  build:
+    needs: version-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    outputs:
+      version: ${{ needs.version-check.outputs.version }}
+      publish: ${{ needs.version-check.outputs.publish }}
+      as_main_publish: ${{ needs.version-check.outputs.as_main_publish }}
+    env:
+      VER: ${{ needs.version-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build out of tree
+        run: |
+          {
+            echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build"
+            echo "REMILL_STAGE=$RUNNER_TEMP/release/remill"
+            echo "REMILL_DIST=$RUNNER_TEMP/dist"
+            echo "JOBS=$(nproc)"
+          } >> "$GITHUB_ENV"
+      - name: Prerequisites (cpio for pkg payloads, ninja)
+        run: |
+          set -eu
+          for t in cpio ninja; do command -v "$t" > /dev/null || need="${need:-} $t"; done
+          [ -z "${need:-}" ] || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio ninja-build; }
+      - name: Let an unprivileged process make a network namespace, for tests/test-sleigh-offline.sh
+        run: |
+          k=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          [ ! -e "$k" ] || echo 0 | sudo tee "$k"
+      - name: Record the pre-build tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+      - name: Version
+        run: printf '%s\n' "$VER" > VERSION
+      - name: Build remill
+        run: sh build/build.sh --arch x86_64 "$REMILL_STAGE"
+      - name: Package the standalone archive, then the pkg derived from it
+        run: |
+          set -eu
+          app="$(sh build/updater.sh "$VER" "$RUNNER_TEMP/updater")"
+          llvm="$(sh build/fetch-llvm22.sh --arch x86_64)"
+          sh build/package.sh "$REMILL_STAGE" "$llvm" "$app" "$VER" "$REMILL_DIST" > "$RUNNER_TEMP/packaged"
+          echo "ARCHIVE=$(sed -n 1p "$RUNNER_TEMP/packaged")" >> "$GITHUB_ENV"
+          echo "PKG=$(sed -n 2p "$RUNNER_TEMP/packaged")" >> "$GITHUB_ENV"
+      - name: Release notes
+        run: |
+          sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$VER" --version "$VER" --product Remill --min-os 10.9.5 \
+            --standalone "$ARCHIVE" --out "$REMILL_DIST/RELEASE_NOTES.md"
+      - name: Record the declared state in the notes
+        if: needs.version-check.outputs.publish == 'yes'
+        run: |
+          set -eu
+          digest="$(sh "$SHIPYARD_SCRIPTS/release-state.sh")"
+          sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file "$REMILL_DIST/RELEASE_NOTES.md" --digest "$digest"
+      - name: Unsigned stand-in feed (never published)
+        if: needs.version-check.outputs.publish != 'yes'
+        run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$REMILL_DIST" "$VER"
+      - name: EdDSA-sign the pkg and write remill.xml
+        if: needs.version-check.outputs.publish == 'yes'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          printenv SPARKLE_PRIVATE_KEY | grep -q . || { echo "::error::SPARKLE_PRIVATE_KEY secret not set"; exit 1; }
+          sh "$SHIPYARD_SCRIPTS/sign_and_appcast.sh" --product remill --feed-dir "$REMILL_DIST" \
+            --channel-title "Remill for Mavericks" --version "$VER" \
+            --pkg-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/$VER/$(basename "$PKG")" \
+            --notes-file "$REMILL_DIST/RELEASE_NOTES.md" --pkg "$PKG" --min-os 10.9.5
+      # spec: tests/test-darwin-slices.sh and tests/test-pkg.sh -- REMILL_STAGE and REMILL_DIST have them
+      #       check the stage and the artifacts made above, which are the ones uploaded, not others.
+      - name: Run the repo's tests
+        run: |
+          set -euo pipefail
+          MAVERICKS_TEST_JOBS=1 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" 2>&1 | tee "$RUNNER_TEMP/suite.log"
+          sh build/check-suite-run.sh "$RUNNER_TEMP/suite.log" tests/expected-skips-linux
+      - name: Artifact conformance
+        run: |
+          set -euo pipefail
+          LIPO="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)/bin/llvm-lipo"; export LIPO
+          sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$REMILL_DIST" "$VER" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
+      - name: Neither the build nor the tests wrote into the source tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+
+  on-mavericks:
+    needs: [version-check, build]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: remill, path: dist }
+      - name: Fetch what remill requires, and what its tests build with, for the guest
+        run: |
+          set -eu
+          pin() { tr -d '[:space:]' < "components/$1/version"; }
+          cm="$(tr -d '[:space:]' < "$SHIPYARD_SCRIPTS/../components/cmake/version")"
+          sv="${SHIPYARD_VERSION:?install@v1 named no shipyard release}"
+          sh "$SHIPYARD_SCRIPTS/install-products.sh" --fetch-to deps --pin "cmake@$cm" \
+            "libcxx22@$(pin clang22)" "llvm22@$(pin llvm22)" "clang22@$(pin clang22)" "shipyard@v$sv" "ninja@$(pin ninja)"
+          cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts
+      - uses: Mavergreen/mavericks-vm@v1
+        env:
+          VER: ${{ needs.version-check.outputs.version }}
+        with:
+          image-key: ${{ secrets.MAVERICKS_VM_KEY }}
+          envs: VER
+          copyback: false
+          debug-on-error: true
+          run: |
+            set -eu
+            sw_vers
+            sudo -n true || { echo "the guest's user cannot sudo without a password, and installer needs root"; exit 1; }
+            sh deps/install.sh
+            sudo /usr/sbin/installer -pkg "dist/remill-$VER.pkg" -target /
+            m=/usr/local/mavergreen
+            export SHIPYARD_SCRIPTS="$PWD/.shipyard-scripts" PATH="$m/bin:$PATH" CLANG22="$m/clang22/bin/clang++"
+            export REMILL_DIST="$PWD/dist" REMILL_STAGE="$m/remill" LLVM_PREFIX="$m/llvm22" LIBCXX22_PREFIX="$m/libcxx22"
+            # spec: tests/smoke-mavericks.sh -- a test that skips exits 77, and here that fails the job.
+            sh tests/smoke-mavericks.sh "$VER"
+            sh tests/test-llvm-versions-agree.sh
+            sh tests/test-gaps.sh
+            sh tests/test-avx2-to-core2.sh
+            sh tests/test-consumer.sh
+            sh tests/test-relocated.sh
+
+  scan:
+    needs: [build]
+    if: always() && needs.build.result == 'success' && (needs.build.outputs.publish == 'yes' || needs.build.outputs.as_main_publish == 'yes')
+    permissions:
+      actions: read
+      contents: read
+    uses: Mavergreen/shipyard/.github/workflows/scan-for-key.yml@v1
+    with:
+      artifact: remill
+    secrets:
+      SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+
+  publish:
+    needs: [version-check, pins, build, on-mavericks, scan]
+    if: needs.build.outputs.publish == 'yes'
+    permissions:
+      contents: write
+    uses: Mavergreen/shipyard/.github/workflows/publish-release.yml@v1
+    with:
+      version: ${{ needs.build.outputs.version }}
+      artifact: remill
+      product: remill
+      release-mode: ${{ needs.version-check.outputs.mode }}
+
+  retry:
+    needs: [version-check, publish]
+    if: always() && (needs.publish.result == 'failure' || (needs.publish.result == 'skipped' && needs.version-check.outputs.publish == 'yes'))
+    permissions:
+      contents: read
+      actions: write
+    uses: Mavergreen/shipyard/.github/workflows/retry-release.yml@v1
+    with:
+      version: ${{ needs.version-check.outputs.version }}
+      publish-result: ${{ needs.publish.result }}
+      publishing: ${{ needs.version-check.outputs.publish }}
+
+  required:
+    name: required (release)
+    if: always()
+    needs: [version-check, pins, build, on-mavericks, scan, publish, retry]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
+        with:
+          needs: ${{ toJSON(needs) }}

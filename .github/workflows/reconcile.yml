@@ -1,0 +1,21 @@
+name: reconcile
+
+on:
+  schedule:
+    - cron: "41 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  reconcile:
+    permissions:
+      contents: read
+      actions: write
+    uses: Mavergreen/shipyard/.github/workflows/reconcile.yml@v1
+    with:
+      # spec: shipyard release-decision.sh -- reconcile=true leaves local_release unset, so the
+      #       dispatched run decides like a push: it publishes only a state no release carries yet
+      dispatch-field: reconcile=true

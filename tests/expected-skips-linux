@@ -1,0 +1,10 @@
+tests/smoke-mavericks.sh runs the installed remill
+tests/test-avx2-to-core2.sh runs the Mac slice's remill-lift
+tests/test-consumer.sh runs a program that links the Mac slice
+tests/test-darwin-slices.sh runs the Mac slice's remill-lift, once it has checked the slice
+tests/test-deps.sh runs a Mac program, once it has built one
+tests/test-gaps.sh runs the Mac slice's remill-lift
+tests/test-llvm-versions-agree.sh runs the Mac slice's remill-lift, once the versions agree
+tests/test-relocated.sh runs the Mac artifacts
+tests/test-remill-build.sh runs the Mac slice's remill-lift, once it has built one
+tests/test-sleigh.sh runs a Mac program, once it has built one
