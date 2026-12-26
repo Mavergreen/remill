@@ -1,0 +1,1 @@
+Lifted cmpss, cmpsd, cmpps and cmppd compared wrongly with an immediate above 7, and like their AVX forms failed with one above 31, and now compare as the processor does.

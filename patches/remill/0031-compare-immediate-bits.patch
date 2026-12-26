@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Ignore the bits of a comparison's immediate that the processor ignores
+
+CMPSS, CMPSD, CMPPS and CMPPD choose their predicate by the low three
+bits of the immediate, and their VEX forms by the low five. remill took
+all eight. For 8 to 31 the SSE forms compared by a predicate that only
+the VEX forms have, and from 32 on every form called __remill_error.
+
+Measured on an E5-1650 v2, each instruction with all 256 immediates over
+100 pairs of operands: the SSE forms' results differed from those of the
+immediate's low three bits in none of 25,600 cases each, and the VEX
+forms', of 128 and 256 bits, from those of its low five in none.
+---
+ lib/Arch/X86/Semantics/SSE.cpp | 73 +++++++++++++++-------------------
+ 1 file changed, 33 insertions(+), 40 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/SSE.cpp b/lib/Arch/X86/Semantics/SSE.cpp
+index ebb4d73..bb1481b 100644
+--- a/lib/Arch/X86/Semantics/SSE.cpp
++++ b/lib/Arch/X86/Semantics/SSE.cpp
+@@ -493,17 +493,19 @@ DEF_ISEL(VPCMPEQD_YMMqq_YMMqq_YMMqq) = PCMPEQD<VV256W, V256, V256>;
+ 
+ namespace {
+ 
+-template <typename D, typename S1, typename S2>
++// The bits of a comparison's immediate that choose the predicate. The processor
++// ignores the others.
++constexpr uint8_t kSSEPredicateBits = 0x07;
++constexpr uint8_t kVEXPredicateBits = 0x1f;
++
++template <uint8_t kPredicateBits, typename D, typename S1, typename S2>
+ DEF_SEM(CMPSS, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV32(src1);
+   auto src2_vec = FReadV32(src2);
+   // The bits above the compared element come from the first source, which in
+   // the SSE form is the destination.
+   auto dst_vec = UReadV32(src1);
+-  auto op = Read(src3);
+-  if (op >= 32) {
+-    StopFailure();
+-  }
++  auto op = UAnd(Read(src3), kPredicateBits);
+   auto v1 = FExtractV32(src1_vec, 0);
+   auto v2 = FExtractV32(src2_vec, 0);
+   bool cond =
+@@ -515,15 +517,12 @@ DEF_SEM(CMPSS, D dst, S1 src1, S2 src2, I8 src3) {
+   return memory;
+ }
+ 
+-template <typename D, typename S1, typename S2>
++template <uint8_t kPredicateBits, typename D, typename S1, typename S2>
+ DEF_SEM(CMPSD, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV64(src1);
+   auto src2_vec = FReadV64(src2);
+   auto dst_vec = UReadV64(src1);
+-  auto op = Read(src3);
+-  if (op >= 32) {
+-    StopFailure();
+-  }
++  auto op = UAnd(Read(src3), kPredicateBits);
+   auto v1 = FExtractV64(src1_vec, 0);
+   auto v2 = FExtractV64(src2_vec, 0);
+   bool cond =
+@@ -538,32 +537,29 @@ DEF_SEM(CMPSD, D dst, S1 src1, S2 src2, I8 src3) {
+ 
+ }  // namespace
+ 
+-DEF_ISEL(CMPSS_XMMss_MEMss_IMMb) = CMPSS<V128W, V128, MV32>;
+-DEF_ISEL(CMPSS_XMMss_XMMss_IMMb) = CMPSS<V128W, V128, V128>;
++DEF_ISEL(CMPSS_XMMss_MEMss_IMMb) = CMPSS<kSSEPredicateBits, V128W, V128, MV32>;
++DEF_ISEL(CMPSS_XMMss_XMMss_IMMb) = CMPSS<kSSEPredicateBits, V128W, V128, V128>;
+ 
+ #if HAS_FEATURE_AVX
+-DEF_ISEL(VCMPSS_XMMdq_XMMdq_MEMd_IMMb) = CMPSS<VV128W, V128, MV32>;
+-DEF_ISEL(VCMPSS_XMMdq_XMMdq_XMMd_IMMb) = CMPSS<VV128W, V128, V128>;
++DEF_ISEL(VCMPSS_XMMdq_XMMdq_MEMd_IMMb) = CMPSS<kVEXPredicateBits, VV128W, V128, MV32>;
++DEF_ISEL(VCMPSS_XMMdq_XMMdq_XMMd_IMMb) = CMPSS<kVEXPredicateBits, VV128W, V128, V128>;
+ #endif  // HAS_FEATURE_AVX
+ 
+-DEF_ISEL(CMPSD_XMM_XMMsd_MEMsd_IMMb) = CMPSD<V128W, V128, MV64>;
+-DEF_ISEL(CMPSD_XMM_XMMsd_XMMsd_IMMb) = CMPSD<V128W, V128, V128>;
++DEF_ISEL(CMPSD_XMM_XMMsd_MEMsd_IMMb) = CMPSD<kSSEPredicateBits, V128W, V128, MV64>;
++DEF_ISEL(CMPSD_XMM_XMMsd_XMMsd_IMMb) = CMPSD<kSSEPredicateBits, V128W, V128, V128>;
+ 
+ #if HAS_FEATURE_AVX
+-DEF_ISEL(VCMPSD_XMMdq_XMMdq_MEMq_IMMb) = CMPSD<VV128W, V128, MV64>;
+-DEF_ISEL(VCMPSD_XMMdq_XMMdq_XMMq_IMMb) = CMPSD<VV128W, V128, V128>;
++DEF_ISEL(VCMPSD_XMMdq_XMMdq_MEMq_IMMb) = CMPSD<kVEXPredicateBits, VV128W, V128, MV64>;
++DEF_ISEL(VCMPSD_XMMdq_XMMdq_XMMq_IMMb) = CMPSD<kVEXPredicateBits, VV128W, V128, V128>;
+ #endif  // HAS_FEATURE_AVX
+ 
+ namespace {
+-template <typename D, typename S1, typename S2>
++template <uint8_t kPredicateBits, typename D, typename S1, typename S2>
+ DEF_SEM(CMPPS, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV32(src1);
+   auto src2_vec = FReadV32(src2);
+   auto dst_vec = UClearV32(UReadV32(dst));
+-  auto op = Read(src3);
+-  if (op >= 32) {
+-    StopFailure();
+-  }
++  auto op = UAnd(Read(src3), kPredicateBits);
+ 
+   auto vec_count = NumVectorElems(src2_vec);
+   _Pragma("unroll") for (std::size_t i = 0; i < vec_count; i++) {
+@@ -580,15 +576,12 @@ DEF_SEM(CMPPS, D dst, S1 src1, S2 src2, I8 src3) {
+   return memory;
+ }
+ 
+-template <typename D, typename S1, typename S2>
++template <uint8_t kPredicateBits, typename D, typename S1, typename S2>
+ DEF_SEM(CMPPD, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV64(src1);
+   auto src2_vec = FReadV64(src2);
+   auto dst_vec = UClearV64(UReadV64(dst));
+-  auto op = Read(src3);
+-  if (op >= 32) {
+-    StopFailure();
+-  }
++  auto op = UAnd(Read(src3), kPredicateBits);
+ 
+   auto vec_count = NumVectorElems(src2_vec);
+   _Pragma("unroll") for (std::size_t i = 0; i < vec_count; i++) {
+@@ -607,24 +600,24 @@ DEF_SEM(CMPPD, D dst, S1 src1, S2 src2, I8 src3) {
+ 
+ }  // namespace
+ 
+-DEF_ISEL(CMPPS_XMMps_MEMps_IMMb) = CMPPS<V128W, V128, MV128>;
+-DEF_ISEL(CMPPS_XMMps_XMMps_IMMb) = CMPPS<V128W, V128, V128>;
++DEF_ISEL(CMPPS_XMMps_MEMps_IMMb) = CMPPS<kSSEPredicateBits, V128W, V128, MV128>;
++DEF_ISEL(CMPPS_XMMps_XMMps_IMMb) = CMPPS<kSSEPredicateBits, V128W, V128, V128>;
+ 
+ #if HAS_FEATURE_AVX
+-DEF_ISEL(VCMPPS_XMMdq_XMMdq_MEMdq_IMMb) = CMPPS<VV128W, V128, MV128>;
+-DEF_ISEL(VCMPPS_XMMdq_XMMdq_XMMdq_IMMb) = CMPPS<VV128W, V128, V128>;
+-DEF_ISEL(VCMPPS_YMMqq_YMMqq_MEMqq_IMMb) = CMPPS<VV256W, V256, MV256>;
+-DEF_ISEL(VCMPPS_YMMqq_YMMqq_YMMqq_IMMb) = CMPPS<VV256W, V256, V256>;
++DEF_ISEL(VCMPPS_XMMdq_XMMdq_MEMdq_IMMb) = CMPPS<kVEXPredicateBits, VV128W, V128, MV128>;
++DEF_ISEL(VCMPPS_XMMdq_XMMdq_XMMdq_IMMb) = CMPPS<kVEXPredicateBits, VV128W, V128, V128>;
++DEF_ISEL(VCMPPS_YMMqq_YMMqq_MEMqq_IMMb) = CMPPS<kVEXPredicateBits, VV256W, V256, MV256>;
++DEF_ISEL(VCMPPS_YMMqq_YMMqq_YMMqq_IMMb) = CMPPS<kVEXPredicateBits, VV256W, V256, V256>;
+ #endif  // HAS_FEATURE_AVX
+ 
+-DEF_ISEL(CMPPD_XMMpd_MEMpd_IMMb) = CMPPD<V128W, V128, MV128>;
+-DEF_ISEL(CMPPD_XMMpd_XMMpd_IMMb) = CMPPD<V128W, V128, V128>;
++DEF_ISEL(CMPPD_XMMpd_MEMpd_IMMb) = CMPPD<kSSEPredicateBits, V128W, V128, MV128>;
++DEF_ISEL(CMPPD_XMMpd_XMMpd_IMMb) = CMPPD<kSSEPredicateBits, V128W, V128, V128>;
+ 
+ #if HAS_FEATURE_AVX
+-DEF_ISEL(VCMPPD_XMMdq_XMMdq_MEMdq_IMMb) = CMPPD<VV128W, V128, MV128>;
+-DEF_ISEL(VCMPPD_XMMdq_XMMdq_XMMdq_IMMb) = CMPPD<VV128W, V128, V128>;
+-DEF_ISEL(VCMPPD_YMMqq_YMMqq_MEMqq_IMMb) = CMPPD<VV256W, V256, MV256>;
+-DEF_ISEL(VCMPPD_YMMqq_YMMqq_YMMqq_IMMb) = CMPPD<VV256W, V256, V256>;
++DEF_ISEL(VCMPPD_XMMdq_XMMdq_MEMdq_IMMb) = CMPPD<kVEXPredicateBits, VV128W, V128, MV128>;
++DEF_ISEL(VCMPPD_XMMdq_XMMdq_XMMdq_IMMb) = CMPPD<kVEXPredicateBits, VV128W, V128, V128>;
++DEF_ISEL(VCMPPD_YMMqq_YMMqq_MEMqq_IMMb) = CMPPD<kVEXPredicateBits, VV256W, V256, MV256>;
++DEF_ISEL(VCMPPD_YMMqq_YMMqq_YMMqq_IMMb) = CMPPD<kVEXPredicateBits, VV256W, V256, V256>;
+ #endif  // HAS_FEATURE_AVX
+ 
+ namespace {

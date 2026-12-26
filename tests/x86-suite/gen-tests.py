@@ -480,8 +480,33 @@ def scalars():
             test(f'{op}_m_x', DISTINCT, f'{SET} ; {op} {MEM[size]}, xmm4')
 
 
+def every_predicate():
+    """Comparisons with each immediate from 0 to 255: the SSE forms' predicate is its low 3 bits, the AVX forms' its low
+    5. R9 gathers the masks, so that any that is wrong shows. Less, equal, greater and unordered are all among the inputs."""
+    floats = ['0x40800000bf800000, 0x3f80000040000000', '0x7fc0000140400000, 0x3f80000040400000',
+              '0x7f8000017fc00001, 0x7f8000013f800000', '0xff8000007f800000, 0x7f800000c0000000',
+              '0x7fc0000100000000, 0x7fc0000180000000']
+    doubles = ['0x3ff0000000000000, 0x4010000000000000', '0x4010000000000000, 0x3ff0000000000000',
+               '0x4010000000000000, 0x4010000000000000', '0x7ff8000000000001, 0x3ff0000000000000',
+               '0xbff8000000000000, 0x7ff0000000000001', '0x8000000000000000, 0']
+    gather = 'pmovmskb eax, xmm2 ; lea r9, [r9 + 8*r9 + 1] ; lea r9, [r9 + rax]'
+    high = 'vmovdqu YMMWORD PTR [r8 - 64], ymm2 ; movdqu xmm2, [r8 - 48]'  # VEXTRACTF128 has no semantics
+    for op, inputs, memory in (('cmpps', floats, 'XMMWORD'), ('cmppd', doubles, 'XMMWORD'),
+                               ('cmpss', floats, 'DWORD'), ('cmpsd', doubles, 'QWORD')):
+        m = f'{memory} PTR [r8]'
+        for form, source in ('x_x', 'xmm3'), ('x_m', m):
+            for v in '', 'v':
+                one = f'v{op} xmm2, xmm1, {source}' if v else f'movaps xmm2, xmm1 ; {op} xmm2, {source}'
+                test(f'{v}{op}_{form}_every', inputs, f'{LOAD} ; {STORE} ; mov r9d, 0 ; '
+                     + ' ; '.join(f'{one}, {n} ; {gather}' for n in range(256)), avx=v != '')
+        if memory == 'XMMWORD':
+            for form, source in ('y_y', 'ymm3'), ('y_m', 'YMMWORD PTR [r8]'):
+                test(f'v{op}_{form}_every', inputs, f'{LOAD_YMM} ; mov r9d, 0 ; ' + ' ; '.join(
+                    f'v{op} ymm2, ymm1, {source}, {n} ; {gather} ; {high} ; {gather}' for n in range(256)), avx=True)
+
+
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
     for section in (integers, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers, remainders,
-                    shifts_of_bytes, scalars):
+                    shifts_of_bytes, scalars, every_predicate):
         section()
