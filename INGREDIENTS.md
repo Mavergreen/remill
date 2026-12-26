@@ -120,12 +120,32 @@ under "Conformance deviations", because fleet refuses an entry there that no che
 Compare two stages with shipyard's `build-equivalence.sh`: Linux Mint's and 10.9's hold the same bytes in
 all 333 files. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
 there. By default they test the Mac slice on every host; `linux-x86_64` is an argument. The release
-workflow (`.github/workflows/release.yml`) holds its Linux run to the 10 skips `tests/expected-skips-linux`
-lists, then installs the package it built on Mac OS X 10.9 and runs 6 of those tests against it there:
-`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-avx2-to-core2`, `test-consumer` and
-`test-relocated`. The other 4, `test-darwin-slices`, `test-deps`, `test-sleigh` and `test-remill-build`, build
-from source, and no release runs their last steps, which run what they built: those run only when someone
-runs the suite on an x86_64 Mac.
+workflow (`.github/workflows/release.yml`) holds its Linux run to the 11 skips `tests/expected-skips-linux`
+lists, then installs the package it built on Mac OS X 10.9 and runs 7 of those tests against it there:
+`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-avx2-to-core2`, `test-consumer`,
+`test-relocated` and `test-x86-suite`. The other 4, `test-darwin-slices`, `test-deps`, `test-sleigh` and
+`test-remill-build`, build from source, and no release runs their last steps, which run what they built: those
+run only when someone runs the suite on an x86_64 Mac.
+
+## Testing the lifted code
+
+`tests/test-x86-suite.sh` runs x86 machine code natively and as remill lifts it, from every combination of
+the flags, and compares the registers, flags and stack each leaves. The tests are remill's own `tests/X86`
+and those `tests/x86-suite/gen-tests.py` writes; `patches/remill/0022-*` says what each did, since GoogleTest
+passes one that did nothing. `tests/x86-suite/expected` names, with the reason, each test that fails and each
+that tests nothing on a CPU without some feature. Any other failure, an expected one that passes, a pass that
+tested nothing, and a missing test each fail the run.
+
+**CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
+`amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac
+with AVX; on one without it, the test runs the others and exits 77. A guest or a Mac without SSE4.2, AVX2,
+FMA, BMI or MOVBE does not check those either: `expected` lists the tests.
+
+A test has to run to be lifted, which only a Mac can do. So on Linux `build/build-x86-tests.sh` builds the
+programs that lift and compare, and the Mac lifts the tests with the semantics of the remill installed there
+and compiles the result. The programs carry the digests of the libraries and semantics they were built
+beside, and the test refuses any other remill. In the release workflow they are an artifact of their own,
+`remill-x86-tests`, which nothing publishes, and `tests/test-pkg.sh` refuses a package that holds GoogleTest.
 
 ## Files found at run time
 

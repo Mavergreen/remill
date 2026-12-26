@@ -3,8 +3,9 @@
 #   usage: sh tests/test-pkg.sh
 #          Packages remill as a release build would, unsigned (lib/dist.sh), or takes the artifacts in
 #          REMILL_DIST, and checks what the pkg installs and requires, what the standalone archive
-#          bundles, that Recaulk's licences go with the images that hold it, that both hold the same
-#          files otherwise, and shipyard's artifact conformance.
+#          bundles, that Recaulk's licences go with the images that hold it, that GoogleTest and the
+#          programs that test do not ship, that both hold the same files otherwise, and shipyard's
+#          artifact conformance.
 #          Installs nothing. Exits 77 with no stage to package.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -49,6 +50,10 @@ for f in deps/llvm22/lib/libLLVM.dylib deps/llvm22/LICENSE.TXT deps/libcxx22/lib
   [ -f "$a/$f" ] || fail "the archive does not bundle $f"
 done
 sh "$R" payload "$T/pkg" "$id" "$T/p" > /dev/null
+# spec: INGREDIENTS.md "Testing the lifted code" -- GoogleTest and the programs that hold it never ship.
+rc=0
+LC_ALL=C grep -rl InitGoogleTest "$T/p" >&2 || rc=$?
+[ "$rc" -eq 1 ] && ! grep -E 'gtest|googletest|-tests$' "$T/list" >&2 || fail "the pkg carries GoogleTest or a program that tests"
 diff -r "$a" "$T/p/$p" > "$T/diff" || :
 printf '%s\n' "Only in $a: deps" "Only in $T/p/$p: mavergreen.plist" | sort > "$T/want"
 sort "$T/diff" | diff "$T/want" - >&2 || fail "the pkg and the archive differ in more than deps/ and the manifest"
