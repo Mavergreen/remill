@@ -4,7 +4,8 @@
 tests amd64 3666
 tests amd64_avx 4826
 
-# The CPU refuses the instruction, so the test compares nothing.
+# A CPU without the feature refuses the instruction, and the test compares nothing. A guest told that it lacks one may run
+# it all the same, and then the test must pass.
 needs SSE4.2 * PCMPISTRI*
 needs SSE4.2 * PCMPGTQv128*
 needs SSE4.2 * MG_pcmpgtq_*

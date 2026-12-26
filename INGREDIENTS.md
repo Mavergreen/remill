@@ -138,8 +138,11 @@ tested nothing, and a missing test each fail the run.
 
 **CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
 `amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac
-with AVX; on one without it, the test runs the others and exits 77. A guest or a Mac without SSE4.2, AVX2,
-FMA, BMI or MOVBE does not check those either: `expected` lists the tests.
+with AVX; on one without it, the test runs the others and exits 77. A test that asks CPUID for its feature,
+as those of POPCNT, LZCNT, TZCNT and most of BMI do, tests nothing where the CPU does not report it. One that
+does not ask, of SSE4.2, MOVBE, MULX, AVX2 or FMA, tests nothing where the CPU refuses the instruction. The
+guest reports SSE4.2 and none of the rest, but may run MOVBE and MULX all the same, and then their tests must
+pass. `expected` lists them all.
 
 A test has to run to be lifted, which only a Mac can do. So on Linux `build/build-x86-tests.sh` builds the
 programs that lift and compare, and the Mac lifts the tests with the semantics of the remill installed there

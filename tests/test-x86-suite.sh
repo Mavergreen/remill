@@ -68,7 +68,7 @@ suite() {  # ARCH
   GLOG_logtostderr=1 DYLD_INSERT_LIBRARIES="$T/lifted-$a.dylib" "$T/run/run-$a-tests" > "$T/$a.out" 2>&1 || rc=$?
   # platform: GoogleTest exits 1 when any test failed, as those tests/x86-suite/expected names do.
   case "$rc" in
-    0|1) ;;
+    0|1) printf '\nEXIT %s\n' "$rc" >> "$T/$a.out" ;;
     *) tail -40 "$T/$a.out" >&2; fail "run-$a-tests exited $rc" ;;
   esac
   # shellcheck disable=SC2086 # one word per feature
