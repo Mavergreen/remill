@@ -1,0 +1,1 @@
+Lifted bt, bts, btr and btc on memory used the wrong bit for a negative register bit number or an oversized immediate one, and now use the right one.

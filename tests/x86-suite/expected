@@ -1,8 +1,8 @@
 # What tests/test-x86-suite.sh's tests do that is not a pass. check-results.sh says how a line reads, and refuses a run
 # that differs. A test that fails belongs here only with the reason; when remill is mended, its line must go.
 
-tests amd64 3498
-tests amd64_avx 4658
+tests amd64 3666
+tests amd64_avx 4826
 
 # The CPU refuses the instruction, so the test compares nothing.
 needs SSE4.2 * PCMPISTRI*

@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Find the bit BT, BTS, BTR and BTC name in memory
+
+remill took the bit number to be unsigned and let it reach any element
+of memory. Measured on a Xeon E5-1650 v2, for each of the four at 16, 32
+and 64 bits:
+
+- A bit number in a register is signed, at the operand's width. The CPU
+  reads and writes the operand-sized element floor(number / width) from
+  the address, before it when the number is negative. For -1, remill
+  went to the element after the address by the largest number.
+- An immediate one is taken modulo the width, so the CPU touches only the
+  operand. remill went to a later element.
+
+In both cases CF came from the wrong bit, and BTS, BTR and BTC changed
+the wrong memory.
+---
+ lib/Arch/X86/Semantics/BITBYTE.cpp | 22 ++++++++++++++++++----
+ 1 file changed, 18 insertions(+), 4 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/BITBYTE.cpp b/lib/Arch/X86/Semantics/BITBYTE.cpp
+index 7c85e8c..1253cbe 100644
+--- a/lib/Arch/X86/Semantics/BITBYTE.cpp
++++ b/lib/Arch/X86/Semantics/BITBYTE.cpp
+@@ -159,6 +159,20 @@ namespace {
+     UndefFlag(pf); \
+   } while (false)
+ 
++// Which operand-sized element of memory, counted from the address, holds the
++// bit. A register's bit number is signed, and reaches any element. An
++// immediate one stays in the operand.
++template <typename T>
++ALWAYS_INLINE static addr_t _BTElement(Rn<T>, T bit) {
++  return static_cast<addr_t>(SExtTo<addr_t>(bit) >>
++                             __builtin_ctzl(sizeof(T) * 8));
++}
++
++template <typename T>
++ALWAYS_INLINE static addr_t _BTElement(In<T>, T) {
++  return 0;
++}
++
+ template <typename S1, typename S2>
+ DEF_SEM(BTreg, S1 src1, S2 src2) {
+   auto val = Read(src1);
+@@ -173,7 +187,7 @@ template <typename S1, typename S2>
+ DEF_SEM(BTmem, S1 src1, S2 src2) {
+   auto bit = ZExtTo<S1>(Read(src2));
+   auto bit_mask = UShl(Literal<S1>(1), URem(bit, BitSizeOf(src1)));
+-  auto index = UDiv(bit, BitSizeOf(src1));
++  auto index = _BTElement(src2, Read(src2));
+   auto val = Read(GetElementPtr(src1, index));
+   Write(FLAG_CF, UCmpNeq(UAnd(val, bit_mask), Literal<S1>(0)));
+   _BTClearUndefFlags();
+@@ -195,7 +209,7 @@ template <typename D, typename S1, typename S2>
+ DEF_SEM(BTSmem, D dst, S1 src1, S2 src2) {
+   auto bit = ZExtTo<S1>(Read(src2));
+   auto bit_mask = UShl(Literal<S1>(1), URem(bit, BitSizeOf(src1)));
+-  auto index = UDiv(bit, BitSizeOf(src1));
++  auto index = _BTElement(src2, Read(src2));
+   auto val = Read(GetElementPtr(src1, index));
+   Write(GetElementPtr(dst, index), UOr(val, bit_mask));
+   Write(FLAG_CF, UCmpNeq(UAnd(val, bit_mask), Literal<S1>(0)));
+@@ -218,7 +232,7 @@ template <typename D, typename S1, typename S2>
+ DEF_SEM(BTRmem, D dst, S1 src1, S2 src2) {
+   auto bit = ZExtTo<S1>(Read(src2));
+   auto bit_mask = UShl(Literal<S1>(1), URem(bit, BitSizeOf(src1)));
+-  auto index = UDiv(bit, BitSizeOf(src1));
++  auto index = _BTElement(src2, Read(src2));
+   auto val = Read(GetElementPtr(src1, index));
+   Write(GetElementPtr(dst, index), UAnd(val, UNot(bit_mask)));
+   Write(FLAG_CF, UCmpNeq(UAnd(val, bit_mask), Literal<S1>(0)));
+@@ -241,7 +255,7 @@ template <typename D, typename S1, typename S2>
+ DEF_SEM(BTCmem, D dst, S1 src1, S2 src2) {
+   auto bit = ZExtTo<S1>(Read(src2));
+   auto bit_mask = UShl(Literal<S1>(1), URem(bit, BitSizeOf(src1)));
+-  auto index = UDiv(bit, BitSizeOf(src1));
++  auto index = _BTElement(src2, Read(src2));
+   auto val = Read(GetElementPtr(src1, index));
+   Write(GetElementPtr(dst, index), UXor(val, bit_mask));
+   Write(FLAG_CF, UCmpNeq(UAnd(val, bit_mask), Literal<S1>(0)));

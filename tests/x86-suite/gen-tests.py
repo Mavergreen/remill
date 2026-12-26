@@ -125,7 +125,8 @@ def integers():
 
 
 def bit_tests():
-    """ZF is unchanged; the processor's manual leaves OF, SF, AF and PF undefined."""
+    """ZF is unchanged; the processor's manual leaves OF, SF, AF and PF undefined. In memory, a register's bit number is
+    signed and reaches other elements, and an immediate one is taken modulo the operand's width."""
     undefined = 'OF SF AF PF'
     bits = [f'0xa5a5a5a5a5a5a5a5, {n:#x}' for n in (0, 9, 15)]
     for op in 'bt bts btr btc'.split():
@@ -136,6 +137,20 @@ def bit_tests():
             test(f'{op}_r_i{size}', bits[:1] + ['0, 0'], f'mov rax, ARG1_64 ; {op} {a}, 9', undefined)
             test(f'{op}_m_r{size}', bits, f'push ARG1_64 ; mov rcx, ARG2_64 ; {op} {m}, {c}', undefined)
             test(f'{op}_m_i{size}', bits[:1] + ['0, 0'], f'push ARG1_64 ; {op} {m}, 9', undefined)
+
+    # Memory with different bits throughout, 256 bytes each way from r8, made without changing a flag.
+    memory = ('lea r8, [rsp - 512] ; mov rax, ARG1_64 ; mov ecx, 64 ; 77: lea rax, [rax + 8*rax + 0x12345677] ; '
+              'mov [r8 + 8*rcx - 264], rax ; loop 77b')
+    numbers = [16, 17, 31, 32, 33, 63, 64, 65, 127, 1000, 2047]
+    numbers += [-1] + [-n for n in numbers] + [-2048]
+    for op in 'bt bts btr btc'.split():
+        for size in 16, 32, 64:
+            c, m = RCX[size], MEM[size].replace('rsp', 'r8')
+            ns = [n % 2**64 for n in numbers] + ([2**size + 5, 2**size - 7] if size < 64 else [])
+            test(f'{op}_far_r{size}', [f'0x123456789abcdef1, {n:#x}' for n in ns],
+                 f'{memory} ; mov rcx, ARG2_64 ; {op} {m}, {c}', undefined)
+            for n in 16, 17, 31, 32, 33, 47, 63, 64, 65, 127, 128, 200, 255:
+                test(f'{op}_far_i{size}_{n}', ['0x123456789abcdef1, 0'], f'{memory} ; {op} {m}, {n}', undefined)
 
 
 def shifts():
