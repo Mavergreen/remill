@@ -1,0 +1,1 @@
+Remill now lifts movmskpd, minpd, maxpd, pmaxsb, pmaxsd, pmaxuw, pmaxud, pminsb, pminsd, pminud, pmulld, packusdw, pblendw, pblendvb, blendvps, blendvpd, pinsrb, pinsrd and pinsrq, which it refused.

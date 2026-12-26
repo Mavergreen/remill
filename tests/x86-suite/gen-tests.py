@@ -209,7 +209,8 @@ def shifts():
 NO_VEX = '''pabsb pabsd pabsw packssdw packsswb pavgb pavgw phsubd phsubw pmaddubsw pmaddwd pmaxsw pmaxub pminsw
             pminub pminuw pmulhrsw pmulhuw pmulhw pmullw pmuludq pshufb pshufhw psignb psignd psignw pslld psllw
             psrad psraw psrld psrlw psubb psubusb psubusw psubw punpckhbw punpckhdq punpckhqdq punpckhwd punpcklbw
-            punpckldq punpcklwd shufpd shufps sqrtpd minps maxps'''.split()
+            punpckldq punpcklwd shufpd shufps sqrtpd minps maxps minpd maxpd pmaxsb pmaxsd pmaxuw pmaxud pminsb
+            pminsd pminud pmulld packusdw pblendw'''.split()
 
 # xmm1 and xmm3 from both arguments, in opposite orders.
 LOAD = 'movq xmm1, ARG1_64 ; movq xmm3, ARG2_64 ; punpcklqdq xmm1, xmm3 ; pshufd xmm3, xmm1, 0x4e'
@@ -239,7 +240,8 @@ def vectors():
                  psubusb psubusw pcmpeqb pcmpeqw pcmpeqd pcmpeqq pcmpgtb pcmpgtw pcmpgtd pcmpgtq pmaddwd pmaddubsw
                  pmuludq pmullw pmulhw pmulhuw pmulhrsw psadbw packsswb packssdw packuswb punpcklbw punpcklwd
                  punpckldq punpcklqdq punpckhbw punpckhwd punpckhdq punpckhqdq pavgb pavgw pminub pminsw pmaxub
-                 pmaxsw pminuw pshufb psignb psignw psignd phaddw phaddd phaddsw phsubw phsubd'''.split():
+                 pmaxsw pminuw pshufb psignb psignw psignd phaddw phaddd phaddsw phsubw phsubd pmaxsb pmaxsd pmaxuw
+                 pmaxud pminsb pminsd pminud pmulld packusdw'''.split():
         vector(op, PACKED_INTS)
     counts = ['0x123456789abcdef0, 3', '0x8000800080008000, 15', '0x8000800080008000, 64']
     for op in 'psllw pslld psllq psrlw psrld psrlq psraw psrad'.split():
@@ -251,6 +253,14 @@ def vectors():
                 test(f'v{op}_i{n}', PACKED_INTS, f'{LOAD} ; v{op} xmm2, xmm1, {n}', avx=True)
     for op in 'pabsb pabsw pabsd ptest'.split():
         vector(op, PACKED_INTS, unary=True)
+    for n in 0, 0x35, 0xca, 0xff:
+        vector('pblendw', PACKED_INTS, imm=n)
+    # XMM0, which picks the elements, holds the high half of one operand and the low half of the other.
+    for op in 'pblendvb', 'blendvps', 'blendvpd':
+        load = f'{LOAD} ; {STORE} ; movdqu xmm0, [r8 + 8]'
+        test(f'{op}_x_x', PACKED_INTS, f'{load} ; {op} xmm1, xmm3, xmm0')
+        test(f'{op}_x_m', PACKED_INTS, f'{load} ; {op} xmm1, XMMWORD PTR [r8], xmm0')
+        test(f'{op}_0_x', PACKED_INTS, f'{load} ; {op} xmm0, xmm3, xmm0')
     for sign in 'sz':
         for sizes, memory in (('bw', 'QWORD'), ('bd', 'DWORD'), ('bq', 'WORD'), ('wd', 'QWORD'), ('wq', 'DWORD'),
                               ('dq', 'QWORD')):
@@ -266,6 +276,8 @@ def vectors():
         vector(op + 'd', PACKED_DOUBLES, ymm=ymm)
     vector('minps', PACKED_FLOATS)
     vector('maxps', PACKED_FLOATS)
+    vector('minpd', PACKED_DOUBLES)
+    vector('maxpd', PACKED_DOUBLES)
     vector('sqrtpd', PACKED_DOUBLES, unary=True, ymm=True)
     for predicate in range(8):
         vector('cmpps', PACKED_FLOATS, imm=predicate, ymm=True)
@@ -284,6 +296,15 @@ def vectors():
         test(f'{op}_m_x', PACKED_INTS, f'{LOAD} ; {STORE} ; {op} [r8 + 16], xmm3')
     test('pmovmskb', PACKED_INTS, f'{LOAD} ; pmovmskb eax, xmm1')
     test('movmskps', PACKED_FLOATS, f'{LOAD} ; movmskps eax, xmm1')
+    test('movmskpd', PACKED_DOUBLES, f'{LOAD} ; mov rax, ARG2_64 ; movmskpd eax, xmm1')
+    # An immediate's higher bits do not count.
+    value = 'lea rax, [ARG1_64 + 2*ARG2_64 + 0x5c5d5e5f]'
+    for op, r, memory, places in (('pinsrb', 'eax', 'BYTE', (0, 7, 8, 15, 0xfa)),
+                                  ('pinsrd', 'eax', 'DWORD', (0, 1, 2, 3, 0xfe)),
+                                  ('pinsrq', 'rax', 'QWORD', (0, 1, 0xff))):
+        for n in places:
+            test(f'{op}_r_{n}', PACKED_INTS, f'{LOAD} ; {value} ; {op} xmm1, {r}, {n}')
+            test(f'{op}_m_{n}', PACKED_INTS, f'{LOAD} ; {STORE} ; {op} xmm1, {memory} PTR [r8 + 3], {n}')
     for op, r, memory, n in (('pextrb', 'eax', 'BYTE', 15), ('pextrw', 'eax', 'WORD', 5), ('pextrd', 'eax', 'DWORD', 3),
                              ('pextrq', 'rax', 'QWORD', 1)):
         test(f'{op}_r', PACKED_INTS, f'{LOAD} ; {op} {r}, xmm1, {n}')

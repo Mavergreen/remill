@@ -1,0 +1,231 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Add semantics for 19 SSE instructions that had none
+
+remill refused MOVMSKPD, MINPD and MAXPD of SSE2, and of SSE4.1
+PBLENDW, PBLENDVB, BLENDVPS, BLENDVPD, PINSRB, PINSRD, PINSRQ, PMULLD,
+PACKUSDW, PMAXSB, PMAXSD, PMAXUW, PMAXUD, PMINSB, PMINSD and PMINUD.
+These are their legacy SSE forms, of registers and memory, which leave
+the upper bits of the YMM register alone. The VEX forms are still
+refused.
+
+MINPD and MAXPD give the second operand when either is a NaN and when
+both are zeros. The memory forms of PINSRB, PINSRD and PINSRQ read only
+the element.
+---
+ lib/Arch/X86/Semantics/DATAXFER.cpp |  11 ++++
+ lib/Arch/X86/Semantics/MMX.cpp      |  33 ++++++++++
+ lib/Arch/X86/Semantics/SSE.cpp      | 112 ++++++++++++++++++++++++++++++++++
+ 3 files changed, 156 insertions(+)
+
+diff --git a/lib/Arch/X86/Semantics/DATAXFER.cpp b/lib/Arch/X86/Semantics/DATAXFER.cpp
+index 66f6055..935888a 100644
+--- a/lib/Arch/X86/Semantics/DATAXFER.cpp
++++ b/lib/Arch/X86/Semantics/DATAXFER.cpp
+@@ -94,6 +94,16 @@ DEF_SEM(MOVMSKPS, D dst, S src) {
+   return memory;
+ }
+ 
++// The sign bits of 2 double-precision floats.
++template <typename D, typename S>
++DEF_SEM(MOVMSKPD, D dst, S src) {
++  auto src_vec = UReadV64(src);
++  auto s0 = UInt32(UShr(UExtractV64(src_vec, 0), 63_u64));
++  auto s1 = UInt32(UShr(UExtractV64(src_vec, 1), 63_u64));
++  WriteZExt(dst, UOr(s0, UShl(s1, 1_u32)));
++  return memory;
++}
++
+ template <typename D, typename S>
+ DEF_SEM(MOVDQx, D dst, S src) {
+   UWriteV128(dst, UReadV128(src));
+@@ -503,6 +513,7 @@ IF_AVX(DEF_ISEL(VMOVLHPS_XMMdq_XMMq_XMMq) = VMOVLHPS;)
+ IF_AVX(DEF_ISEL(VMOVLHPS_XMMdq_XMMdq_XMMdq) = VMOVLHPS;)
+ 
+ DEF_ISEL(MOVMSKPS_GPR32_XMMps) = MOVMSKPS<R32W, V128>;
++DEF_ISEL(MOVMSKPD_GPR32_XMMpd) = MOVMSKPD<R32W, V128>;
+ 
+ #if HAS_FEATURE_AVX
+ #  if HAS_FEATURE_AVX512
+diff --git a/lib/Arch/X86/Semantics/MMX.cpp b/lib/Arch/X86/Semantics/MMX.cpp
+index ec82278..a66e0a2 100644
+--- a/lib/Arch/X86/Semantics/MMX.cpp
++++ b/lib/Arch/X86/Semantics/MMX.cpp
+@@ -31,6 +31,8 @@ using U64x2 = Vector<uint64_t, 2>;
+ using S8x16 = Vector<int8_t, 16>;
+ using S16x8 = Vector<int16_t, 8>;
+ using S32x4 = Vector<int32_t, 4>;
++using S64x2 = Vector<int64_t, 2>;
++using F64x2 = Vector<double, 2>;
+ using U16x16 = Vector<uint16_t, 16>;
+ using U32x8 = Vector<uint32_t, 8>;
+ using S32x8 = Vector<int32_t, 8>;
+@@ -1987,6 +1989,31 @@ DEF_SEM(PINSRW, D dst, S1 src1, S2 src2, I8 src3) {
+   return memory;
+ }
+ 
++template <typename D, typename S1, typename S2>
++DEF_SEM(PINSRB, D dst, S1 src1, S2 src2, I8 src3) {
++  auto dst_vec = UReadV8(src1);
++  auto value = TruncTo<uint8_t>(Read(src2));
++  auto index = URem(Read(src3), UInt8(NumVectorElems(dst_vec)));
++  UWriteV8(dst, UInsertV8(dst_vec, index, value));
++  return memory;
++}
++
++template <typename D, typename S1, typename S2>
++DEF_SEM(PINSRD, D dst, S1 src1, S2 src2, I8 src3) {
++  auto dst_vec = UReadV32(src1);
++  auto index = URem(Read(src3), UInt8(NumVectorElems(dst_vec)));
++  UWriteV32(dst, UInsertV32(dst_vec, index, Read(src2)));
++  return memory;
++}
++
++template <typename D, typename S1, typename S2>
++DEF_SEM(PINSRQ, D dst, S1 src1, S2 src2, I8 src3) {
++  auto dst_vec = UReadV64(src1);
++  auto index = URem(Read(src3), UInt8(NumVectorElems(dst_vec)));
++  UWriteV64(dst, UInsertV64(dst_vec, index, Read(src2)));
++  return memory;
++}
++
+ DEF_SEM(DoMOVNTQ_MEMq_MMXq, MV64W dst, V64 src1) {
+   UWriteV64(dst, UReadV64(src1));
+   return memory;
+@@ -2038,6 +2065,12 @@ DEF_ISEL(PINSRW_MMXq_MEMw_IMMb) = PINSRW<V64W, V64, M16>;
+ DEF_ISEL(PINSRW_MMXq_GPR32_IMMb) = PINSRW<V64W, V64, R32>;
+ DEF_ISEL(PINSRW_XMMdq_MEMw_IMMb) = PINSRW<V128W, V128, M16>;
+ DEF_ISEL(PINSRW_XMMdq_GPR32_IMMb) = PINSRW<V128W, V128, R32>;
++DEF_ISEL(PINSRB_XMMdq_MEMb_IMMb) = PINSRB<V128W, V128, M8>;
++DEF_ISEL(PINSRB_XMMdq_GPR32d_IMMb) = PINSRB<V128W, V128, R32>;
++DEF_ISEL(PINSRD_XMMdq_MEMd_IMMb) = PINSRD<V128W, V128, M32>;
++DEF_ISEL(PINSRD_XMMdq_GPR32d_IMMb) = PINSRD<V128W, V128, R32>;
++IF_64BIT(DEF_ISEL(PINSRQ_XMMdq_MEMq_IMMb) = PINSRQ<V128W, V128, M64>;)
++IF_64BIT(DEF_ISEL(PINSRQ_XMMdq_GPR64q_IMMb) = PINSRQ<V128W, V128, R64>;)
+ IF_AVX(DEF_ISEL(VPINSRW_XMMdq_XMMdq_MEMw_IMMb) = PINSRW<VV128W, V128, M16>);
+ IF_AVX(DEF_ISEL(VPINSRW_XMMdq_XMMdq_GPR32d_IMMb) = PINSRW<VV128W, V128, R32>);
+ 
+diff --git a/lib/Arch/X86/Semantics/SSE.cpp b/lib/Arch/X86/Semantics/SSE.cpp
+index b3c5f6f..ebb4d73 100644
+--- a/lib/Arch/X86/Semantics/SSE.cpp
++++ b/lib/Arch/X86/Semantics/SSE.cpp
+@@ -1372,6 +1372,118 @@ DEF_SEM(PMINUW, D dst, S1 src1, S2 src2) {
+ DEF_ISEL(PMINUW_XMMdq_XMMdq) = PMINUW<V128W, V128, V128>;
+ DEF_ISEL(PMINUW_XMMdq_MEMdq) = PMINUW<V128W, V128, MV128>;
+ 
++namespace {
++
++template <typename V, typename S2>
++DEF_SEM(PMAX, V128W dst, V128 src1, S2 src2) {
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_elementwise_max(ReadVector<V>(memory, src1),
++                                               ReadVector<V>(memory, src2)));
++}
++
++template <typename V, typename S2>
++DEF_SEM(PMIN, V128W dst, V128 src1, S2 src2) {
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_elementwise_min(ReadVector<V>(memory, src1),
++                                               ReadVector<V>(memory, src2)));
++}
++
++// The low half of each product.
++template <typename S2>
++DEF_SEM(PMULLD, V128W dst, V128 src1, S2 src2) {
++  U32x4 products =
++      ReadVector<U32x4>(memory, src1) * ReadVector<U32x4>(memory, src2);
++  return WriteVector(memory, state, dst, src1, products);
++}
++
++// Signed doublewords to unsigned words, saturated.
++template <typename S2>
++DEF_SEM(PACKUSDW, V128W dst, V128 src1, S2 src2) {
++  auto low = ReadVector<S32x4>(memory, src1);
++  auto high = ReadVector<S32x4>(memory, src2);
++  S32x8 dwords = __builtin_shufflevector(low, high, 0, 1, 2, 3, 4, 5, 6, 7);
++  dwords = __builtin_elementwise_max(dwords, S32x8(0));
++  dwords = __builtin_elementwise_min(dwords, S32x8(0xffff));
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_convertvector(dwords, U16x8));
++}
++
++// Each word comes from `src2` where its bit of the immediate is set.
++template <typename S2>
++DEF_SEM(PBLENDW, V128W dst, V128 src1, S2 src2, I8 src3) {
++  auto dst_vec = UReadV16(src1);
++  auto src_vec = UReadV16(src2);
++  auto select = Read(src3);
++  _Pragma("unroll") for (size_t i = 0; i < NumVectorElems(dst_vec); i++) {
++    if (UAnd(UShr(select, TruncTo<uint8_t>(i)), 1_u8)) {
++      dst_vec = UInsertV16(dst_vec, i, UExtractV16(src_vec, i));
++    }
++  }
++  UWriteV16(dst, dst_vec);
++  return memory;
++}
++
++// Each element comes from `src2` where the top bit of XMM0's is set. `V` holds
++// signed elements.
++template <typename V, typename S2>
++DEF_SEM(BLENDV, V128W dst, V128 src1, S2 src2) {
++  auto select = __builtin_bit_cast(V, state.vec[0].xmm);
++  auto lhs = ReadVector<V>(memory, src1);
++  auto rhs = ReadVector<V>(memory, src2);
++  V res = select < 0 ? rhs : lhs;
++  return WriteVector(memory, state, dst, src1, res);
++}
++
++// The second operand if either is a NaN, or if both are zeros.
++template <typename S2>
++DEF_SEM(MINPD, V128W dst, V128 src1, S2 src2) {
++  auto lhs = ReadVector<F64x2>(memory, src1);
++  auto rhs = ReadVector<F64x2>(memory, src2);
++  F64x2 res = lhs < rhs ? lhs : rhs;
++  return WriteVector(memory, state, dst, src1, res);
++}
++
++template <typename S2>
++DEF_SEM(MAXPD, V128W dst, V128 src1, S2 src2) {
++  auto lhs = ReadVector<F64x2>(memory, src1);
++  auto rhs = ReadVector<F64x2>(memory, src2);
++  F64x2 res = lhs > rhs ? lhs : rhs;
++  return WriteVector(memory, state, dst, src1, res);
++}
++
++}  // namespace
++
++DEF_ISEL(PMAXSB_XMMdq_XMMdq) = PMAX<S8x16, V128>;
++DEF_ISEL(PMAXSB_XMMdq_MEMdq) = PMAX<S8x16, MV128>;
++DEF_ISEL(PMAXSD_XMMdq_XMMdq) = PMAX<S32x4, V128>;
++DEF_ISEL(PMAXSD_XMMdq_MEMdq) = PMAX<S32x4, MV128>;
++DEF_ISEL(PMAXUW_XMMdq_XMMdq) = PMAX<U16x8, V128>;
++DEF_ISEL(PMAXUW_XMMdq_MEMdq) = PMAX<U16x8, MV128>;
++DEF_ISEL(PMAXUD_XMMdq_XMMdq) = PMAX<U32x4, V128>;
++DEF_ISEL(PMAXUD_XMMdq_MEMdq) = PMAX<U32x4, MV128>;
++DEF_ISEL(PMINSB_XMMdq_XMMdq) = PMIN<S8x16, V128>;
++DEF_ISEL(PMINSB_XMMdq_MEMdq) = PMIN<S8x16, MV128>;
++DEF_ISEL(PMINSD_XMMdq_XMMdq) = PMIN<S32x4, V128>;
++DEF_ISEL(PMINSD_XMMdq_MEMdq) = PMIN<S32x4, MV128>;
++DEF_ISEL(PMINUD_XMMdq_XMMdq) = PMIN<U32x4, V128>;
++DEF_ISEL(PMINUD_XMMdq_MEMdq) = PMIN<U32x4, MV128>;
++DEF_ISEL(PMULLD_XMMdq_XMMdq) = PMULLD<V128>;
++DEF_ISEL(PMULLD_XMMdq_MEMdq) = PMULLD<MV128>;
++DEF_ISEL(PACKUSDW_XMMdq_XMMdq) = PACKUSDW<V128>;
++DEF_ISEL(PACKUSDW_XMMdq_MEMdq) = PACKUSDW<MV128>;
++DEF_ISEL(PBLENDW_XMMdq_XMMdq_IMMb) = PBLENDW<V128>;
++DEF_ISEL(PBLENDW_XMMdq_MEMdq_IMMb) = PBLENDW<MV128>;
++DEF_ISEL(PBLENDVB_XMMdq_XMMdq) = BLENDV<S8x16, V128>;
++DEF_ISEL(PBLENDVB_XMMdq_MEMdq) = BLENDV<S8x16, MV128>;
++DEF_ISEL(BLENDVPS_XMMdq_XMMdq) = BLENDV<S32x4, V128>;
++DEF_ISEL(BLENDVPS_XMMdq_MEMdq) = BLENDV<S32x4, MV128>;
++DEF_ISEL(BLENDVPD_XMMdq_XMMdq) = BLENDV<S64x2, V128>;
++DEF_ISEL(BLENDVPD_XMMdq_MEMdq) = BLENDV<S64x2, MV128>;
++DEF_ISEL(MINPD_XMMpd_XMMpd) = MINPD<V128>;
++DEF_ISEL(MINPD_XMMpd_MEMpd) = MINPD<MV128>;
++DEF_ISEL(MAXPD_XMMpd_XMMpd) = MAXPD<V128>;
++DEF_ISEL(MAXPD_XMMpd_MEMpd) = MAXPD<MV128>;
++
+ DEF_ISEL(MAXSS_XMMss_MEMss) = MAXSS<V128W, V128, MV32>;
+ DEF_ISEL(MAXSS_XMMss_XMMss) = MAXSS<V128W, V128, V128>;
+ IF_AVX(DEF_ISEL(VMAXSS_XMMdq_XMMdq_MEMd) = MAXSS<VV128W, V128, MV128>;)

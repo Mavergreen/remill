@@ -7,6 +7,8 @@
 #          instruction each, not to code that takes one element at a time. Where that clang22 can compile
 #          for AArch64, as a Linux host's can and a Mac's cannot, they become the AArch64 instructions
 #          listed below too. tests/test-x86-suite.sh checks the results.
+#          And PINSRB, PINSRW, PINSRD and PINSRQ of memory read the element, and nothing around it. Every
+#          listed instruction has a RET after it, which reads 64 bits itself.
 #          CLANG22 is as in test-gaps.sh. On a host that cannot run the arch it exits 77.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -74,5 +76,19 @@ pmaddubsw-mmx 0f3804cbc3 pmaddubsw sqxtn
 E
 }
 
+element_reads() {
+  while read -r name hex size; do
+    lift "$name" "$hex"
+    reads="$(sed -n 's/.*call .*@__remill_read_memory_\([a-z0-9]*\)(.*/\1/p' "$W/$name.ll" | tr '\n' ' ')"
+    [ "$reads" = "$size 64 " ] || fail "lifted $name and its RET read memory of these sizes, not $size and 64: $reads"
+  done << 'E'
+pinsrb 660f3a200f05c3 8
+pinsrw 660fc40f05c3 16
+pinsrd 660f3a220f01c3 32
+pinsrq 66480f3a220f01c3 64
+E
+}
+
 whole_vectors
+element_reads
 echo "PASS: test-lifted-code (Core 2; AArch64: $a64)"
