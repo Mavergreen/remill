@@ -1,0 +1,1 @@
+Lifted vpsadbw and vpunpcklqdq on xmm registers left old bits in the upper half of the ymm register, and now zero them.

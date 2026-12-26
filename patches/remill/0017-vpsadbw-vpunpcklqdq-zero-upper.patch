@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Zero bits 255:128 in VPSADBW and VPUNPCKLQDQ
+
+An instruction in VEX encoding that writes an xmm register zeroes the
+rest of the ymm register. The xmm forms of VPSADBW, and of VPUNPCKLQDQ
+with a register source, declared their destination as V128W, which keeps
+it, as the SSE forms do. On a Xeon E5-1650 v2, `vpsadbw xmm2, xmm1, xmm3`
+left 0 in bits 255:128 of ymm2, and the lifted code left what was there.
+
+Declare them VV128W, as every other 128-bit VEX destination in these
+files is. PSADBW took its number of sums from the destination, which as
+a VV128W is a whole ymm register, so that alone made it add up bytes
+past the end of its sources; take the number from the first source.
+---
+ lib/Arch/X86/Semantics/MMX.cpp | 8 ++++----
+ 1 file changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/MMX.cpp b/lib/Arch/X86/Semantics/MMX.cpp
+index a1c2d53..9439531 100644
+--- a/lib/Arch/X86/Semantics/MMX.cpp
++++ b/lib/Arch/X86/Semantics/MMX.cpp
+@@ -183,7 +183,7 @@ DEF_ISEL(PUNPCKLDQ_XMMdq_XMMq) = PUNPCKLDQ<V128W, V128, V128>;
+ 
+ DEF_ISEL(PUNPCKLQDQ_XMMdq_MEMdq) = PUNPCKLQDQ<V128W, V128, MV128>;
+ DEF_ISEL(PUNPCKLQDQ_XMMdq_XMMq) = PUNPCKLQDQ<V128W, V128, V128>;
+-IF_AVX(DEF_ISEL(VPUNPCKLQDQ_XMMdq_XMMdq_XMMdq) = PUNPCKLQDQ<V128W, V128, V128>;)
++IF_AVX(DEF_ISEL(VPUNPCKLQDQ_XMMdq_XMMdq_XMMdq) = PUNPCKLQDQ<VV128W, V128, V128>;)
+ 
+ // Adding new MMX Instructions
+ namespace {
+@@ -1800,7 +1800,7 @@ DEF_SEM(PSADBW, D dst, S1 src1, S2 src2) {
+   auto src1_vec = UReadV8(src1);
+   auto src2_vec = UReadV8(src2);
+   auto dst_vec = UClearV64(UReadV64(dst));
+-  auto vec_count = NumVectorElems(dst_vec);
++  auto vec_count = NumVectorElems(src1_vec) / 8;
+ 
+   _Pragma("unroll") for (size_t i = 0, k = 0; i < vec_count; i++) {
+     uint16_t sum = 0;
+@@ -1823,8 +1823,8 @@ DEF_ISEL(PSADBW_MMXq_MEMq) = PSADBW<V64W, V64, MV64>;
+ DEF_ISEL(PSADBW_XMMdq_XMMdq) = PSADBW<V128W, V128, V128>;
+ DEF_ISEL(PSADBW_XMMdq_MEMdq) = PSADBW<V128W, V128, MV128>;
+ 
+-IF_AVX(DEF_ISEL(VPSADBW_XMMdq_XMMdq_MEMdq) = PSADBW<V128W, V128, MV128>;)
+-IF_AVX(DEF_ISEL(VPSADBW_XMMdq_XMMdq_XMMdq) = PSADBW<V128W, V128, V128>;)
++IF_AVX(DEF_ISEL(VPSADBW_XMMdq_XMMdq_MEMdq) = PSADBW<VV128W, V128, MV128>;)
++IF_AVX(DEF_ISEL(VPSADBW_XMMdq_XMMdq_XMMdq) = PSADBW<VV128W, V128, V128>;)
+ IF_AVX(DEF_ISEL(VPSADBW_YMMqq_YMMqq_MEMqq) = PSADBW<VV256W, V256, MV256>;)
+ IF_AVX(DEF_ISEL(VPSADBW_YMMqq_YMMqq_YMMqq) = PSADBW<VV256W, V256, V256>;)
+ 
