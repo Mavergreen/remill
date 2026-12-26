@@ -1,1 +1,1 @@
-Lifted xadd on memory could lose another thread's change, and now does not, through the fetch-and-add intrinsics that remill already declared.
+Lifted xadd on memory could lose another thread's change, and no longer does; a program that runs it must now supply remill's fetch-and-add intrinsics.

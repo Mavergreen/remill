@@ -150,9 +150,10 @@ cannot, so no release does.
 over the same memory, lifted against lifted, against native and native against native. XADD and the CMPXCHG
 family change memory in one access of their own (`patches/remill/0029-*`), so they must lose nothing even when
 `__remill_atomic_begin` and `__remill_atomic_end` do nothing. **The others are atomic only if whoever runs the
-lifted code makes those two keep threads apart**: XCHG, and with LOCK ADD, SUB, ADC, SBB, AND, OR, XOR, INC,
-DEC, NEG, NOT, BTS, BTR and BTC, read memory, compute and write it back between the two. For them the test does
-so.
+lifted code makes those two keep out every other access to that memory**, ordinary stores and native code
+included, which a lock that only the two take does not: XCHG, and with LOCK ADD, SUB, ADC, SBB, AND, OR, XOR,
+INC, DEC, NEG, NOT, BTS, BTR and BTC, read memory, compute and write it back between the two. For them the test
+takes such a lock, and runs no other access beside them.
 
 **CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
 `amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac
