@@ -18,6 +18,7 @@ a standalone archive, which bundles what remill uses of both.
 | llvm22 (`libLLVM.dylib`, which remill links, and the libcxx22 it bundles, which every image links) | `components/llvm22/version`, fetched by `build/fetch-llvm22.sh` |
 | clang22 (compiles remill and its semantics; its `clang.cfg` links parts of Recaulk into `remill-lift`, as it did into llvm22 and libcxx22) | `components/clang22/version` |
 | ninja (CI only: the 10.9 acceptance job builds `tests/test-consumer.sh`'s programs with it) | `components/ninja/version` |
+| GoogleTest (tests only: `tests/test-x86-suite.sh`'s programs hold it, and nothing that ships does) | `components/googletest/version`, fetched by `build/build-x86-tests.sh` |
 | Ghidra 10.3-dev, at the commit sleigh's `src/setup-ghidra-source.cmake` names for its `HEAD` type | `components/ghidra/version`: moves only with sleigh |
 
 ## sleigh and Ghidra
@@ -41,7 +42,7 @@ When a sleigh or remill bump changes them, refresh `patches/ghidra/` by hand;
 
 ## Tracking
 
-Renovate (`.github/renovate.json`) moves remill, gflags, glog, llvm22, clang22 and ninja;
+Renovate (`.github/renovate.json`) moves remill, gflags, glog, googletest, llvm22, clang22 and ninja;
 `tests/test-renovate-config.sh` checks what it reads. sleigh, XED and mbuild move only with remill, which
 names them (its `CMakeLists.txt` and `dependencies/xed.cmake`), and Ghidra only with sleigh, which names
 it (`src/setup-ghidra-source.cmake`). This build takes its own trees whatever those files say, so

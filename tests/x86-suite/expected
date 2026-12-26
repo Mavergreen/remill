@@ -1,0 +1,41 @@
+# What tests/test-x86-suite.sh's tests do that is not a pass. check-results.sh says how a line reads, and refuses a run
+# that differs. A test that fails belongs here only with the reason; when remill is mended, its line must go.
+
+tests amd64 3498
+tests amd64_avx 4658
+
+fails amd64_avx MG_vaddsubp*_y_y_2 the ymm register form reads its last operand as an xmm register, so bits 255:128 are wrong
+
+# The CPU refuses the instruction, so the test compares nothing.
+needs SSE4.2 * PCMPISTRI*
+needs SSE4.2 * PCMPGTQv128*
+needs SSE4.2 * MG_pcmpgtq_*
+needs MOVBE * MOVBE_*
+needs BMI2 * MULX*
+needs AVX2 amd64_avx VPBROADCAST*
+needs AVX2 amd64_avx VBROADCAST[BWDQI]*
+needs AVX2 amd64_avx VBROADCASTS[SD]v*v128_2
+needs AVX2 amd64_avx VPMASKMOV*
+needs AVX2 amd64_avx VPADD*v256*
+needs AVX2 amd64_avx VPHADD*v256*
+needs AVX2 amd64_avx VPMOVMSKBr32v256*
+needs AVX2 amd64_avx VPSLL*v256*
+needs AVX2 amd64_avx VPSRL*v256*
+needs AVX2 amd64_avx VPACKUSWBv256*
+needs AVX2 amd64_avx VPSHUFLWv256*
+needs AVX2 amd64_avx VPMOVSX*v256*
+needs AVX2 amd64_avx VPMOXZX*v256*
+needs FMA amd64_avx VFM*
+
+# The test asks CPUID, and without the feature jumps over the instruction.
+asks SSE4.2 * CRC32*
+asks POPCNT * POPCNT*
+asks LZCNT * LZCNT*
+asks BMI1 * TZCNT*
+asks BMI1 * BEXTR*
+asks BMI1 * ANDNr*
+asks BMI2 * BZHI*
+asks BMI2 * PDEPr*
+asks BMI2 * PEXTr*
+asks BMI2 * SHLX*
+asks OSXSAVE * XGETBV*

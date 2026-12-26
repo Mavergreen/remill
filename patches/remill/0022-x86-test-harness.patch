@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Say what each x86 test did, and let others be added
+
+GoogleTest passes a test whose instruction the CPU refused, and one with
+no inputs. Print a COUNT line for each test: whether it failed, how many
+runs it made, and how many were refused, faulted, reported an error or
+were compared.
+
+- Stop a test at its first failure, which prints several kilobytes for
+  each of up to 128 runs an input; --keep_going runs them all.
+- Include the file EXTRA_TESTS names, if it is defined.
+- Give the 14 tests with `TEST_INPUTS()` an input, so that they run.
+- Clear EBX after the POPCNT tests' CPUID. Leaf 1 puts the APIC id there,
+  which changes when the thread moves to another CPU: which of the three
+  failed varied from run to run, and with this none does.
+- Align with .balign. For Mach-O, `.align 16` means 65536 bytes, which
+  made a program of 5374 tests 355 MB; it is now 4 MB for 9470.
+
+None of this is built into remill.
+---
+ tests/X86/BITBYTE/POPCNT.S |  3 +++
+ tests/X86/LOGICAL/XOR.S    |  2 +-
+ tests/X86/MMX/MISC.S       | 14 +++++++-------
+ tests/X86/MMX/PUNPCK.S     | 12 ++++++------
+ tests/X86/Run.cpp          | 32 +++++++++++++++++++++++++++++++-
+ tests/X86/Tests.S          | 16 ++++++++++------
+ 6 files changed, 58 insertions(+), 21 deletions(-)
+
+diff --git a/tests/X86/BITBYTE/POPCNT.S b/tests/X86/BITBYTE/POPCNT.S
+index 5a1d5af..95d3e1b 100644
+--- a/tests/X86/BITBYTE/POPCNT.S
++++ b/tests/X86/BITBYTE/POPCNT.S
+@@ -26,6 +26,7 @@ TEST_INPUTS(
+ 
+     mov eax, 0x00000001
+     cpuid
++    xor ebx, ebx  /* the APIC id, which changes with the CPU this runs on */
+     test ecx, 0x00800000
+     jz popcnt_nop1
+ 
+@@ -47,6 +48,7 @@ TEST_INPUTS(
+ 
+     mov eax, 0x00000001
+     cpuid
++    xor ebx, ebx  /* the APIC id, which changes with the CPU this runs on */
+     test ecx, 0x00800000
+     jz popcnt_nop2
+ 
+@@ -68,6 +70,7 @@ TEST_INPUTS(
+ 
+     mov eax, 0x00000001
+     cpuid
++    xor ebx, ebx  /* the APIC id, which changes with the CPU this runs on */
+     test ecx, 0x00800000
+     jz popcnt_nop3
+ 
+diff --git a/tests/X86/LOGICAL/XOR.S b/tests/X86/LOGICAL/XOR.S
+index b765459..8426e74 100644
+--- a/tests/X86/LOGICAL/XOR.S
++++ b/tests/X86/LOGICAL/XOR.S
+@@ -323,7 +323,7 @@ TEST_END_64
+ 
+ TEST_BEGIN(PXORr64r64_64, 1)
+ TEST_IGNORE_FLAGS(AF)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+ 
+     pxor xmm0, xmm1
+     pxor xmm2, xmm3
+diff --git a/tests/X86/MMX/MISC.S b/tests/X86/MMX/MISC.S
+index 91b9300..dc2a3e1 100644
+--- a/tests/X86/MMX/MISC.S
++++ b/tests/X86/MMX/MISC.S
+@@ -318,37 +318,37 @@ TEST_INPUTS_MMX_2()
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_0, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 1
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_1, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 1
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_4, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 4
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_7, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 7
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_8, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 8
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_15, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 15
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PALIGNR_128v128v128i8_16, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     palignr xmm4, xmm1, 16
+ TEST_END_64
+ 
+diff --git a/tests/X86/MMX/PUNPCK.S b/tests/X86/MMX/PUNPCK.S
+index 6049c6b..0807bb8 100644
+--- a/tests/X86/MMX/PUNPCK.S
++++ b/tests/X86/MMX/PUNPCK.S
+@@ -87,12 +87,12 @@ TEST_INPUTS_MMX_2()
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKHDQv128v128_04, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpckhdq xmm0, xmm4
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKHDQv128v128_40, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpckhdq xmm4, xmm0
+ TEST_END_64
+ 
+@@ -111,22 +111,22 @@ TEST_INPUTS_MMX_2()
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKHQDQv128v128_04, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpckhqdq xmm0, xmm4
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKHQDQv128v128_40, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpckhqdq xmm4, xmm0
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKLQDQv128v128_04, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpcklqdq xmm0, xmm4
+ TEST_END_64
+ 
+ TEST_BEGIN_64(PUNPCKLQDQv128v128_40, 1)
+-TEST_INPUTS()
++TEST_INPUTS(0)
+     punpcklqdq xmm4, xmm0
+ TEST_END_64
+ 
+diff --git a/tests/X86/Run.cpp b/tests/X86/Run.cpp
+index a8c998f..c37a483 100644
+--- a/tests/X86/Run.cpp
++++ b/tests/X86/Run.cpp
+@@ -49,6 +49,10 @@ DEFINE_bool(
+     "Trace values of fxsave.cs and fxsave.ds for 32-bit instructions. Disabled "
+     "by default since it is commonly broken in virtualized environments.");
+ 
++DEFINE_bool(keep_going, false,
++            "Run a test's remaining inputs after one fails. Each failure "
++            "prints several kilobytes.");
++
+ namespace {
+ 
+ // SIGSTKSZ is no longer constant in glibc 2.34+
+@@ -94,6 +98,11 @@ static sigjmp_buf gUnsupportedInstrBuf;
+ // Are we running in a native test case or a lifted one?
+ static bool gInNativeTest = false;
+ 
++// Counts for one test, printed by SemanticsMatchNative: what each run really did. They change no verdict.
++static struct {
++  unsigned runs, native_sigill, lifted_sigill, native_fault, lifted_signal, lifted_error, compared;
++} gCount;
++
+ extern "C" {
+ 
+ // Native state before we run the native test case. We then use this as the
+@@ -409,6 +418,7 @@ Memory *__remill_delay_slot_end(Memory *) {
+ void __remill_defer_inlining(void) {}
+ 
+ Memory *__remill_error(State &, addr_t, Memory *) {
++  gCount.lifted_error++;
+   siglongjmp(gJmpBuf, 0);
+ }
+ 
+@@ -880,6 +890,7 @@ static void RunWithFlags(const test::TestInfo *info, Flags flags,
+   }
+ 
+   DLOG(INFO) << "Testing instruction: " << info->test_name << ": " << desc;
++  gCount.runs++;
+   if (sigsetjmp(gUnsupportedInstrBuf, true)) {
+     DLOG(INFO) << "Unsupported instruction " << info->test_name;
+     return;
+@@ -909,6 +920,7 @@ static void RunWithFlags(const test::TestInfo *info, Flags flags,
+     InvokeTestCase(arg1, arg2, arg3);
+   } else {
+     native_test_faulted = true;
++    gCount.native_fault++;
+   }
+ 
+   ImportX87State(native_state);
+@@ -941,6 +953,7 @@ static void RunWithFlags(const test::TestInfo *info, Flags flags,
+   }
+ 
+   ResetFlags();
++  gCount.compared++;
+ 
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Winvalid-offsetof"
+@@ -1211,6 +1224,7 @@ static void RunWithFlags(const test::TestInfo *info, Flags flags,
+ 
+ TEST_P(InstrTest, SemanticsMatchNative) {
+   auto info = GetParam();
++  gCount = {};
+   for (auto args = info->args_begin; args < info->args_end;
+        args += info->num_args) {
+     std::stringstream ss;
+@@ -1262,9 +1276,21 @@ TEST_P(InstrTest, SemanticsMatchNative) {
+       flags.df = eflags.df;
+       flags.of = eflags.of;
+ 
+-      RunWithFlags(info, flags, ss2.str(), args[0], args[1], args[2]);
++      if (!HasFailure() || FLAGS_keep_going) {
++        RunWithFlags(info, flags, ss2.str(), args[0], args[1], args[2]);
++      }
+     }
+   }
++  std::cout << std::dec << "COUNT " << info->test_name << " failed=" << HasFailure()
++            << " runs=" << gCount.runs << " native_sigill=" << gCount.native_sigill
++            << " lifted_sigill=" << gCount.lifted_sigill << " native_fault=" << gCount.native_fault
++            << " lifted_signal=" << gCount.lifted_signal << " lifted_error=" << gCount.lifted_error
++            << " compared=" << gCount.compared << " bytes=" << std::hex;
++  for (auto a = info->test_begin; a < info->test_end; ++a) {
++    std::cout << (*reinterpret_cast<const uint8_t *>(a) < 16 ? "0" : "")
++              << static_cast<unsigned>(*reinterpret_cast<const uint8_t *>(a));
++  }
++  std::cout << std::dec << std::endl;
+ }
+ 
+ std::string NameTest(const testing::TestParamInfo<InstrTest::ParamType> &test) {
+@@ -1327,6 +1353,9 @@ static void RecoverFromError(int sig_num, siginfo_t *, void *context_) {
+     memcpy(&fpu, context->uc_mcontext.fpregs, sizeof(fpu));
+ #endif  // __APPLE__
+   }
++  if (!gInNativeTest) {
++    gCount.lifted_signal++;
++  }
+   siglongjmp(gJmpBuf, 0);
+ }
+ 
+@@ -1337,6 +1366,7 @@ static void ConsumeTrap(int, siginfo_t *, void *) {
+ }
+ 
+ static void HandleUnsupportedInstruction(int, siginfo_t *, void *) {
++  (gInNativeTest ? gCount.native_sigill : gCount.lifted_sigill)++;
+   siglongjmp(gUnsupportedInstrBuf, 0);
+ }
+ 
+diff --git a/tests/X86/Tests.S b/tests/X86/Tests.S
+index da6b31a..a29afff 100644
+--- a/tests/X86/Tests.S
++++ b/tests/X86/Tests.S
+@@ -53,7 +53,7 @@
+ #define TEST_BEGIN(instr_name, num_args) \
+     TEXT_SECTION ; \
+     \
+-    .align 16 ; \
++    .balign 16 ; \
+     .globl SYMBOL(FUNC_NAME(instr_name, num_args)) ; \
+     \
+ SYMBOL(FUNC_NAME(instr_name, num_args)): ; \
+@@ -167,11 +167,11 @@ SYMBOL(FUNC_NAME(instr_name, num_args)): ; \
+     .extern SYMBOL(gRflagsForTest)
+ 
+     CONST_SECTION
+-    .align 16
++    .balign 16
+ SYMBOL(fpu_cwd):
+     .long 0x37F  /* Default is 0x37F */
+ 
+-    .align 16
++    .balign 16
+ SYMBOL(vec_data):
+     .long 0x41414141, 0xabababab, 0xcdcdcdcd, 0xefefefef
+     .long 0x29292929, 0x38383838, 0x47474747, 0x56565656
+@@ -197,7 +197,7 @@ SYMBOL(vec_data):
+      */
+     TEXT_SECTION
+     .extern SYMBOL(__remill_detach)
+-    .align 16
++    .balign 16
+     .globl SYMBOL(DoInvokeTestCase)
+ SYMBOL(DoInvokeTestCase):
+     .cfi_startproc
+@@ -257,7 +257,7 @@ SYMBOL(DoInvokeTestCase):
+     jmp QWORD PTR DS:[RIP + SYMBOL(gTestToRun)]
+     .cfi_endproc
+ 
+-    .align 16
++    .balign 16
+     .globl SYMBOL(InvokeTestCase)
+ SYMBOL(InvokeTestCase):
+     .cfi_startproc
+@@ -295,7 +295,7 @@ SYMBOL(InvokeTestCase):
+     ret
+     .cfi_endproc
+ 
+-    .align 16
++    .balign 16
+ SYMBOL(__x86_save_state_after):
+     .cfi_startproc
+ # define STATE_PTR SYMBOL(gNativeState)
+@@ -590,6 +590,10 @@ SYMBOL(__x86_test_table_begin):
+ #include "tests/X86/SYSTEM/VERR.S"
+ #include "tests/X86/SYSTEM/XGETBV.S"
+ 
++#endif
++
++#ifdef EXTRA_TESTS
++# include EXTRA_TESTS
+ #endif
+ 
+     /* Create a symbol that represents the end of the test information table. */

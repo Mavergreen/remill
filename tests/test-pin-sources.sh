@@ -50,7 +50,7 @@ pinfile() {
 export MAVERICKS_CODELOAD="file://$T/cl" REMILL_PIN_GIT_BASE="file://$T/up/"
 P="$T/repo/build/pin-sources.sh"
 
-for n in ghidra sleigh xed mbuild gflags glog remill; do
+for n in ghidra sleigh xed mbuild gflags glog remill googletest; do
   mkdir -p "$T/up/o/$n.git"
   u "$n" init -q; u "$n" config uploadpack.allowAnySHA1InWant true
   u "$n" config uploadpack.allowFilter true

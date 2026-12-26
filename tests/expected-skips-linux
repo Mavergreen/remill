@@ -8,3 +8,4 @@ tests/test-llvm-versions-agree.sh runs the Mac slice's remill-lift, once the ver
 tests/test-relocated.sh runs the Mac artifacts
 tests/test-remill-build.sh runs the Mac slice's remill-lift, once it has built one
 tests/test-sleigh.sh runs a Mac program, once it has built one
+tests/test-x86-suite.sh runs x86 code natively and as the Mac slice lifts it

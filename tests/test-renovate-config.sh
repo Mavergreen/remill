@@ -99,9 +99,10 @@ my $extract = $um->{extractVersionTemplate} || fail('UPSTREAM_VERSION: no extrac
 my %tags = (
   remill => [ 'v6.0.1', 'v6.0.2', 'v6.0.10' ],
   glog => [ 'v0.7.1', 'v0.7.2', 'v0.10.0' ],
+  googletest => [ 'v1.17.0', 'v1.17.1', 'v1.100.0' ],
 );
 my @deps;
-for my $n (qw(remill gflags glog)) {
+for my $n (qw(remill gflags glog googletest)) {
   my $f = "components/$n/version";
   my ($m, $g, $dep) = extract($f);
   $tracked{$f} = 1;

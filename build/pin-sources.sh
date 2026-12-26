@@ -21,7 +21,7 @@
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/build/parent-pins.sh"
-SOURCES="remill xed mbuild gflags glog sleigh ghidra"
+SOURCES="remill xed mbuild gflags glog sleigh ghidra googletest"
 # spec: tests/test-pins-bot.sh -- apply runs where there is no shipyard, so only what fetches asks for it.
 needs_shipyard() { . "$ROOT/build/msc.sh"; . "$SHIPYARD/mavericks_fetch.sh"; }
 usage() { echo "usage: pin-sources.sh values NAME | apply NAME REF DIGEST SHA256... | fill BASE_REF" >&2; exit 2; }
