@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Set C0, C1 and C3 from FPREM's own quotient
+
+FPREM leaves the three lowest bits of its quotient in C0, C3 and C1.
+remill divided ST0 by ST1 and dropped the fraction. The division is
+itself rounded, so just below an integer it could give that integer, and
+a quotient of 2^63 or more does not fit the integer it was converted to.
+
+As for FPREM1, the bits now come from the remainder of ST0 by eight
+times ST1. Where the quotient is below eight they come from ST0 itself,
+so that eight times ST1 cannot overflow.
+
+Compared with an E5-1650 v2 on 2,701,296 pairs, with exact multiples,
+numbers next to them, every pair of signs, denormals, infinities and
+NaNs among them: the bits differed for 361,298 pairs, and now for none.
+On 813,888 more under the three other rounding modes they now differ for
+none either. The remainder already agreed for all.
+
+Still different, as for FPREM1: where the exponents are 64 or more
+apart, the processor stops part of the way, sets C2, and expects to be
+asked again. remill finishes at once and clears C2. A program that
+repeats FPREM while C2 is set, as it must, ends with the same number and
+bits.
+---
+ lib/Arch/X86/Semantics/X87.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/lib/Arch/X86/Semantics/X87.cpp b/lib/Arch/X86/Semantics/X87.cpp
+index bdbdca7..5fff208 100644
+--- a/lib/Arch/X86/Semantics/X87.cpp
++++ b/lib/Arch/X86/Semantics/X87.cpp
+@@ -377,7 +377,17 @@ DEF_FPU_SEM(DoFPREM) {
+   auto rem = __builtin_fmod_f80(st0, st1);
+   Write(X87_ST0, Float80(rem));
+ 
+-  auto quot = Float80ToInt64(FTruncTowardZero80(FDiv80(st0, st1)));
++  // Dividing ST0 by ST1 can round to the next integer, and the quotient can be
++  // too large for one. When it is eight or more, the remainder of ST0 by eight
++  // times ST1 has a quotient with the same three lowest bits, and below eight.
++  // Less the part that `rem` makes up, that is so near to an integer that a
++  // rounding error cannot change which.
++  auto low = st0;
++  if (FCmpGte80(FAbs80(FDiv80(st0, st1)), Float80(8.0))) {
++    low = __builtin_fmod_f80(st0, FMul80(st1, Float80(8.0)));
++  }
++  auto quot = Float80ToInt64(
++      FRoundAwayFromZero80(FSub80(FDiv80(low, st1), FDiv80(rem, st1))));
+   auto quot_lsb = QuotientLowBits(quot);
+   state.sw.c0 = UAnd(UShr(quot_lsb, 2_u8), 1_u8);  // Q2.
+   state.sw.c2 = 0;  // Assumes it's not a partial remainder.

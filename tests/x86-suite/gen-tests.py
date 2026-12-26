@@ -378,10 +378,10 @@ def to_integers():
                  'fnstsw ax ; and eax, 0x21', 'AF')
 
 
-def nearest_remainders():
-    """FPREM1, and the three lowest bits of its quotient, which it leaves in C0, C3 and C1. ST0's exponent is `apart`
-    more than ST1's. From 64 on the processor takes more than one FPREM1 to finish, and says so in C2, so the test repeats
-    it as a program must; the bits it then has are the whole quotient's."""
+def remainders():
+    """FPREM and FPREM1, and the three lowest bits of the quotient, which they leave in C0, C3 and C1. ST0's exponent is
+    `apart` more than ST1's. From 64 on the processor takes more than one of either to finish, and says so in C2, so the
+    test repeats it as a program must; the bits it then has are the whole quotient's."""
     def normal(n):
         return n << (64 - n.bit_length())
 
@@ -400,10 +400,11 @@ def nearest_remainders():
                 multiple = k * b
                 pairs.append((multiple >> (multiple.bit_length() - 64), b))
         for signs, sign0, sign1 in ('', 0, 0), ('_minus_plus', 1, 0), ('_plus_minus', 0, 1), ('_minus_minus', 1, 1):
-            test(f'fprem1_{apart}{signs}', [f'{a:#x}, {b:#x}' for a, b in pairs],
-                 f'mov eax, {0x3fff | sign1 << 15:#x} ; push rax ; push ARG2_64 ; fld TBYTE PTR [rsp] ; '
-                 f'mov eax, {0x3fff + apart | sign0 << 15:#x} ; push rax ; push ARG1_64 ; fld TBYTE PTR [rsp] ; '
-                 '77: fprem1 ; fnstsw ax ; test ah, 4 ; jnz 77b ; and eax, 0x4700', 'AF')
+            for op in 'fprem', 'fprem1':
+                test(f'{op}_{apart}{signs}', [f'{a:#x}, {b:#x}' for a, b in pairs],
+                     f'mov eax, {0x3fff | sign1 << 15:#x} ; push rax ; push ARG2_64 ; fld TBYTE PTR [rsp] ; '
+                     f'mov eax, {0x3fff + apart | sign0 << 15:#x} ; push rax ; push ARG1_64 ; fld TBYTE PTR [rsp] ; '
+                     f'77: {op} ; fnstsw ax ; test ah, 4 ; jnz 77b ; and eax, 0x4700', 'AF')
 
 
 def shifts_of_bytes():
@@ -481,6 +482,6 @@ def scalars():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in (integers, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers,
-                    nearest_remainders, shifts_of_bytes, scalars):
+    for section in (integers, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers, remainders,
+                    shifts_of_bytes, scalars):
         section()

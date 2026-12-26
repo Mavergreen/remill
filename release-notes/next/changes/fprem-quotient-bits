@@ -1,0 +1,1 @@
+Lifted fprem left wrong quotient bits in the x87 status word for some quotients, among them most above 63 bits, and now leaves the bits an x86 processor does.
