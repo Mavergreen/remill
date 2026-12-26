@@ -153,6 +153,24 @@ def integers():
                      f'lea rsi, [rsp - 128] ; lea rdi, [rsp - 512] ; mov ecx, 5 ; {repeat}{op}{unit}')
 
 
+def exchanges():
+    """Memory and a register, when the register is also the address or RSP the base, and two registers that overlap."""
+    memory = 'push ARG2_64 ; mov rax, rsp'
+    for size, a in REG.items():
+        m = MEM[size].replace('rsp', 'rax')
+        for lock, tag in ('', ''), ('lock ', 'lock_'):
+            test(f'{tag}xadd_m{size}_r', INTS, f'push ARG2_64 ; mov rax, ARG1_64 ; {lock}xadd {MEM[size]}, {a}')
+            test(f'{tag}xadd_m{size}_base', INTS, f'{memory} ; {lock}xadd {m}, {a}')
+            test(f'{tag}cmpxchg_m{size}_base', INTS, f'{memory} ; mov rcx, ARG1_64 ; {lock}cmpxchg {m}, {RCX[size]}')
+            test(f'{tag}cmpxchg_m{size}_source_is_base', INTS, f'push ARG2_64 ; mov rax, ARG1_64 ; mov rcx, rsp ; '
+                 f'{lock}cmpxchg {MEM[size].replace("rsp", "rcx")}, {RCX[size]}')
+        test(f'xchg_m{size}_base', INTS, f'{memory} ; xchg {m}, {a}')
+        test(f'xadd_r{size}_r', INTS, f'mov rax, ARG1_64 ; mov rcx, ARG2_64 ; xadd {a}, {RCX[size]}')
+        test(f'xadd_r{size}_same', INTS, f'mov rax, ARG1_64 ; xadd {a}, {a}')
+    test('xadd_al_ah', INTS + ['0x1234, 0'], 'mov rax, ARG1_64 ; xadd al, ah')
+    test('xadd_m8_ah_base', INTS, f'{memory} ; xadd BYTE PTR [rax], ah')
+
+
 def bit_tests():
     """ZF is unchanged; the processor's manual leaves OF, SF, AF and PF undefined. In memory, a register's bit number is
     signed and reaches other elements, and an immediate one is taken modulo the operand's width."""
@@ -463,6 +481,6 @@ def scalars():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in (integers, bit_tests, shifts, vectors, whole_vectors, to_integers, nearest_remainders,
-                    shifts_of_bytes, scalars):
+    for section in (integers, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers,
+                    nearest_remainders, shifts_of_bytes, scalars):
         section()

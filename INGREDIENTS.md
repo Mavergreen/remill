@@ -120,12 +120,12 @@ under "Conformance deviations", because fleet refuses an entry there that no che
 Compare two stages with shipyard's `build-equivalence.sh`: Linux Mint's and 10.9's hold the same bytes in
 every file. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
 there. By default they test the Mac slice on every host; `linux-x86_64` is an argument. The release
-workflow (`.github/workflows/release.yml`) holds its Linux run to the 12 skips `tests/expected-skips-linux`
-lists, then installs the package it built on Mac OS X 10.9 and runs 8 of those tests against it there:
-`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-lifted-code`, `test-avx2-to-core2`,
-`test-consumer`, `test-relocated` and `test-x86-suite`. The other 4, `test-darwin-slices`, `test-deps`, `test-sleigh` and
-`test-remill-build`, build from source, and no release runs their last steps, which run what they built: those
-run only when someone runs the suite on an x86_64 Mac.
+workflow (`.github/workflows/release.yml`) holds its Linux run to the 13 skips `tests/expected-skips-linux`
+lists, then installs the package it built on Mac OS X 10.9 and runs 9 of those tests against it there:
+`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-lifted-code`, `test-atomics`,
+`test-avx2-to-core2`, `test-consumer`, `test-relocated` and `test-x86-suite`. The other 4,
+`test-darwin-slices`, `test-deps`, `test-sleigh` and `test-remill-build`, build from source, and no release
+runs their last steps, which run what they built: those run only when someone runs the suite on an x86_64 Mac.
 
 ## Testing the lifted code
 
@@ -145,6 +145,14 @@ semantics that relies on x86's fails on x86 too.
 PMADDUBSW, whose semantics compute on whole vectors (`patches/remill/0026-*`), become vector instructions, not
 code that takes one element at a time. It checks AArch64 code too where clang22 can make it, which the Mac's
 cannot, so no release does.
+
+`tests/test-atomics.sh` runs every instruction that a processor makes atomic on memory on two threads at once,
+over the same memory, lifted against lifted, against native and native against native. XADD and the CMPXCHG
+family change memory in one access of their own (`patches/remill/0029-*`), so they must lose nothing even when
+`__remill_atomic_begin` and `__remill_atomic_end` do nothing. **The others are atomic only if whoever runs the
+lifted code makes those two keep threads apart**: XCHG, and with LOCK ADD, SUB, ADC, SBB, AND, OR, XOR, INC,
+DEC, NEG, NOT, BTS, BTR and BTC, read memory, compute and write it back between the two. For them the test does
+so.
 
 **CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
 `amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac

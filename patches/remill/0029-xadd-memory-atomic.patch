@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Make XADD with memory one atomic access
+
+XADD's semantics read memory, added, and wrote it back, in two accesses.
+Between __remill_atomic_begin and __remill_atomic_end those are atomic
+only if whoever supplies the two keeps every other thread out, and
+CMPXCHG's never needed that: theirs is a compare-exchange. XADD's now
+use __remill_fetch_and_add_*, declared all along and used by no semantics.
+
+Run on two threads at once, over the same memory, with a begin and an
+end that do nothing, the lifted XADD of each size lost one of the two
+additions in 1000 rounds of 1000 when both threads read before either
+wrote, and now does in none. Against a thread of native LOCK XADD it
+lost some and now loses none.
+
+XADD without LOCK shares these semantics, and remill put it between the
+same begin and end already. A processor may do its two accesses with
+another's between them, but need not, so doing them as one is allowed.
+
+XADD of two registers is as it was. The flags and the register are what
+they were too, also when the register is the address.
+---
+ lib/Arch/X86/Semantics/SEMAPHORE.cpp | 18 +++++++++++++++---
+ 1 file changed, 15 insertions(+), 3 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/SEMAPHORE.cpp b/lib/Arch/X86/Semantics/SEMAPHORE.cpp
+index ff94137..4fe645b 100644
+--- a/lib/Arch/X86/Semantics/SEMAPHORE.cpp
++++ b/lib/Arch/X86/Semantics/SEMAPHORE.cpp
+@@ -91,7 +91,7 @@ DEF_ISEL(CMPXCHG16B_MEMdq) = DoCMPXCHG16B_MEMdq;
+ 
+ namespace {
+ 
+-// Atomic fetch-add.
++// Of two registers.
+ template <typename D1, typename S1, typename D2, typename S2>
+ DEF_SEM(XADD, D1 dst1, S1 src1, D2 dst2, S2 src2) {
+ 
+@@ -110,9 +110,21 @@ DEF_SEM(XADD, D1 dst1, S1 src1, D2 dst2, S2 src2) {
+   return memory;
+ }
+ 
++// Atomic fetch-add. One access to memory both reads the old value and writes
++// the sum. The register changes after it, so not at all if it faults.
++template <typename D1, typename S1, typename D2, typename S2>
++DEF_SEM(XADDmem, D1 dst1, S1, D2 dst2, S2 src2) {
++  auto rhs = Read(src2);
++  auto lhs = UFetchAdd(dst1, rhs);
++  auto sum = UAdd(lhs, rhs);
++  WriteFlagsAddSub<tag_add>(state, lhs, rhs, sum);
++  WriteZExt(dst2, lhs);
++  return memory;
++}
++
+ }  // namespace
+ 
+-DEF_ISEL(XADD_MEMb_GPR8) = XADD<M8W, M8, R8W, R8>;
++DEF_ISEL(XADD_MEMb_GPR8) = XADDmem<M8W, M8, R8W, R8>;
+ DEF_ISEL(XADD_GPR8_GPR8) = XADD<R8W, R8, R8W, R8>;
+-DEF_ISEL_MnW_Mn_RnW_Rn(XADD_MEMv_GPRv, XADD);
++DEF_ISEL_MnW_Mn_RnW_Rn(XADD_MEMv_GPRv, XADDmem);
+ DEF_ISEL_RnW_Rn_RnW_Rn(XADD_GPRv_GPRv, XADD);

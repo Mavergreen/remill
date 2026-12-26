@@ -1,4 +1,5 @@
 tests/smoke-mavericks.sh runs the installed remill
+tests/test-atomics.sh runs the Mac slice's remill-lift
 tests/test-avx2-to-core2.sh runs the Mac slice's remill-lift
 tests/test-consumer.sh runs a program that links the Mac slice
 tests/test-darwin-slices.sh runs the Mac slice's remill-lift, once it has checked the slice
