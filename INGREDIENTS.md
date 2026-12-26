@@ -118,7 +118,7 @@ under "Conformance deviations", because fleet refuses an entry there that no che
 
 `build/stage-deps.sh` fixes the one line of the exported CMake configs that depends on the CMake version.
 Compare two stages with shipyard's `build-equivalence.sh`: Linux Mint's and 10.9's hold the same bytes in
-all 333 files. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
+every file. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
 there. By default they test the Mac slice on every host; `linux-x86_64` is an argument. The release
 workflow (`.github/workflows/release.yml`) holds its Linux run to the 11 skips `tests/expected-skips-linux`
 lists, then installs the package it built on Mac OS X 10.9 and runs 7 of those tests against it there:
