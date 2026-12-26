@@ -27,6 +27,7 @@ the package requires them instead:
                  Exceptions
 
 Both of those hold parts of Recaulk too, some of them from MacPorts'
-legacy-support (https://github.com/macports/macports-legacy-support, MIT), and
-some of those from Apple sources under the Apple Public Source License 2.0,
+legacy-support (https://github.com/macports/macports-legacy-support), which is
+licensed file by file: mostly ISC, the MacPorts community's own work MIT, and
+some of it from Apple sources under the Apple Public Source License 2.0,
 whose notices, saying where the source is, are in the libraries themselves.

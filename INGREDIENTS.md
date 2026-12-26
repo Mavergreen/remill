@@ -73,7 +73,7 @@ A program that links remill's static libraries needs the same libc++, and clang2
 give it a private one. So on a Mac, `find_package(remill)` puts these on whatever links `remill`:
 
 - `-nostdlib++`, and `--ld-path=<clang22>/bin/ld64.lld` in place of clang22's `portable-ld`, which adds
-  the private copy;
+  the private copy, before 22.1.8-mavericks.52 even to a link that names libcxx22's;
 - libcxx22's `libc++.1.dylib`, from `REMILL_LIBCXX22_DIR` (a prefix holding `lib/libc++.1.dylib`),
   else remill's `deps/libcxx22`, else the `libcxx22` beside its prefix. It stops when none has one.
 

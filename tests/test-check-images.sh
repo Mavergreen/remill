@@ -51,9 +51,11 @@ link "$T/private/bin/t" $rel
 refused "$T/private" bin/t "carries a private libc++"
 refused "$T/private" bin/t "does not load @rpath/libc++.1.dylib"
 
-# platform: naming the shared libc++ without replacing clang22's linker gives an image parts of
-#           both, and not the private generic_category.
-link "$T/both/bin/t" "$LX" $rel
+# platform: an image linked with the shared libc++ and, hidden, clang22's libc++.a gets parts of both, and not
+#           the private generic_category. clang22's own linker, portable-ld, made such images until
+#           22.1.8-mavericks.52, which adds its libc++.a only to a link that names no other (`cat portable-ld`).
+# shellcheck disable=SC2086
+link "$T/both/bin/t" $shared "$LX" "-Wl,-load_hidden,$CL/lib/libc++.a" $rel
 "$CL/bin/llvm-otool" -L "$T/both/bin/t" | grep -q '@rpath/libc++.1.dylib' || fail "the mixed fixture loads no shared libc++"
 ! "$NM" "$T/both/bin/t" | grep -v ' U ' | grep -q generic_category || fail "the mixed fixture defines generic_category"
 refused "$T/both" bin/t "carries a private libc++"

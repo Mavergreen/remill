@@ -53,9 +53,9 @@ else
   CLANG22="${CLANG22:-$CXX}"
   libcxx="$LLVM_PREFIX/deps/libcxx22/lib/libc++.1.dylib"
   [ -f "$libcxx" ] || die "LLVM_PREFIX=$LLVM_PREFIX has no deps/libcxx22/lib/libc++.1.dylib"
-  # platform: clang22's clang++.cfg links through portable-ld, which gives each image a private,
-  #           hidden libc++ (`cat portable-ld`: `exec "$DIR/ld64.lld" "$@" -load_hidden
-  #           "$RT/libc++.a" ...`).
+  # platform: clang22's clang++.cfg links through portable-ld, which gives an image a private, hidden
+  #           libc++ unless the link names another, as this one does (`cat portable-ld`: `[ -z "$hidden" ]
+  #           || set -- "$@" -load_hidden "$RT/libc++.a"`). Before 22.1.8-mavericks.52 it always did.
   LDFLAGS="$LDFLAGS -nostdlib++ --ld-path=$(dirname "$CXX")/ld64.lld $libcxx"
   # spec: tests/test-relocated.sh -- the same images run from a standalone archive's deps/, listed
   #       first so that a stray sibling cannot win, and beside their siblings under
