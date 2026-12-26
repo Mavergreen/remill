@@ -151,6 +151,12 @@ def bit_tests():
                  f'{memory} ; mov rcx, ARG2_64 ; {op} {m}, {c}', undefined)
             for n in 16, 17, 31, 32, 33, 47, 63, 64, 65, 127, 128, 200, 255:
                 test(f'{op}_far_i{size}_{n}', ['0x123456789abcdef1, 0'], f'{memory} ; {op} {m}, {n}', undefined)
+            if op != 'bt':
+                test(f'lock_{op}_r{size}', [f'0x123456789abcdef1, {n:#x}' for n in [0, 9] + ns],
+                     f'{memory} ; mov rcx, ARG2_64 ; lock {op} {m}, {c}', undefined)
+                for n in 9, size, 255:
+                    test(f'lock_{op}_i{size}_{n}', ['0x123456789abcdef1, 0'], f'{memory} ; lock {op} {m}, {n}',
+                         undefined)
 
 
 def shifts():
