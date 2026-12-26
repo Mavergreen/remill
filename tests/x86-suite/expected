@@ -4,8 +4,6 @@
 tests amd64 3498
 tests amd64_avx 4658
 
-fails amd64_avx MG_vaddsubp*_y_y_2 the ymm register form reads its last operand as an xmm register, so bits 255:128 are wrong
-
 # The CPU refuses the instruction, so the test compares nothing.
 needs SSE4.2 * PCMPISTRI*
 needs SSE4.2 * PCMPGTQv128*

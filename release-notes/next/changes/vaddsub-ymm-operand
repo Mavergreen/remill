@@ -1,0 +1,1 @@
+Lifted vaddsubps and vaddsubpd on ymm registers computed the upper half from the wrong data, and now use all of the last operand.
