@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:38 -0500
+Subject: [PATCH] Keep the upper bits in CMPSS and CMPSD
+
+CMPSS and CMPSD write one element. The bits above it, up to bit 127, are
+the destination's own in the SSE forms, and the first source's in
+VCMPSS and VCMPSD. All eight functions zeroed them instead. On a Xeon
+E5-1650 v2, `cmpsd xmm4, xmm5, 0` with 1.0 and 4.0 in the low elements
+left 55667788.11223344.00000000.00000000 in xmm4, and the lifted code
+left 0; `vcmpss xmm6, xmm4, xmm5, 0` left bits 127:32 of xmm4 in xmm6,
+and the lifted code left 0.
+
+Take those bits from the first source. In the SSE forms that is the
+destination. The VEX forms' VV128W operand still zeroes bits 255:128.
+---
+ lib/Arch/X86/Semantics/SSE.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/SSE.cpp b/lib/Arch/X86/Semantics/SSE.cpp
+index 11d31c5..b037b7b 100644
+--- a/lib/Arch/X86/Semantics/SSE.cpp
++++ b/lib/Arch/X86/Semantics/SSE.cpp
+@@ -497,7 +497,9 @@ template <typename D, typename S1, typename S2>
+ DEF_SEM(CMPSS, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV32(src1);
+   auto src2_vec = FReadV32(src2);
+-  auto dst_vec = UClearV32(UReadV32(dst));
++  // The bits above the compared element come from the first source, which in
++  // the SSE form is the destination.
++  auto dst_vec = UReadV32(src1);
+   auto op = Read(src3);
+   if (op >= 32) {
+     StopFailure();
+@@ -517,7 +519,7 @@ template <typename D, typename S1, typename S2>
+ DEF_SEM(CMPSD, D dst, S1 src1, S2 src2, I8 src3) {
+   auto src1_vec = FReadV64(src1);
+   auto src2_vec = FReadV64(src2);
+-  auto dst_vec = UClearV64(UReadV64(dst));
++  auto dst_vec = UReadV64(src1);
+   auto op = Read(src3);
+   if (op >= 32) {
+     StopFailure();

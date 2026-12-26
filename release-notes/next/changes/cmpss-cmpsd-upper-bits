@@ -1,0 +1,1 @@
+Lifted cmpss, cmpsd, vcmpss and vcmpsd zeroed the bits above the compared element, and now fill them as the processor does.
