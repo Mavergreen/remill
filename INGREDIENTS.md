@@ -136,6 +136,11 @@ passes one that did nothing. `tests/x86-suite/expected` names, with the reason, 
 that tests nothing on a CPU without some feature. Any other failure, an expected one that passes, a pass that
 tested nothing, and a missing test each fail the run.
 
+**CI runs no AArch64 code**, though lifted code can be compiled for it. LLVM leaves open what converting a NaN
+or a number out of range to an integer gives, and AArch64 gives another integer than x86. So the programs
+make each such conversion in the lifted tests do what AArch64's does (`patches/remill/0025-*`), and a
+semantics that relies on x86's fails on x86 too.
+
 **CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
 `amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac
 with AVX; on one without it, the test runs the others and exits 77. A test that asks CPUID for its feature,

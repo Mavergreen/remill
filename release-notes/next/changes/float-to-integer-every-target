@@ -1,0 +1,1 @@
+Lifted cvttsd2si, cvtps2dq and the like gave wrong integers for NaNs and numbers out of range when compiled for Arm, and now give what an x86 processor gives.

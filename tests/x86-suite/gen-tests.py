@@ -45,6 +45,32 @@ ONE_DOUBLE = [f'{a:#x}, {b:#x}' for a, b in (
 DISTINCT = ['0xa1a2a3a400000007, 0xb1b2b3b4fffffff9', '0x0102030405060708, 0x1112131415161718']
 
 
+def around(*integers, digits):
+    """The bits of each integer, and of the numbers next to it, in a floating-point format with that many digits."""
+    bias, top = {24: (127, 31), 53: (1023, 63)}[digits]
+    for n in integers:
+        exponent = abs(n).bit_length() - 1
+        bits = ((exponent + bias) << (digits - 1)) + (abs(n) << (digits - 1) >> exponent) - (1 << (digits - 1))
+        for b in bits - 1, bits, bits + 1:
+            yield b | (n < 0) << top
+
+
+# Halves, NaNs of each sign and kind, infinities, a denormal, and the ends of what 32-bit and 64-bit integers can hold,
+# where x86 processors and others convert differently.
+TO_INT_DOUBLES = [b for magnitude in (0, 1, 0x3fe0000000000000, 0x3fdfffffffffffff, 0x3fe0000000000001,
+                                      0x3ff8000000000000, 0x4004000000000000, 0x7ff0000000000000, 0x7ff0000000000001,
+                                      0x7ff8000000000001, 0x7fefffffffffffff) for b in (magnitude, magnitude | 1 << 63)]
+TO_INT_DOUBLES += [0x41dfffffffdfffff, 0x41dfffffffe00000, 0x41dfffffffc00000, 0xc1e0000000100000, 0xc1e0000000100001,
+                   *around(2**31, -2**31, 2**31 + 1, -2**31 - 1, 2**32 + 5, 2**63, -2**63, digits=53)]
+TO_INT_FLOATS = [b for magnitude in (0, 1, 0x3f000000, 0x3effffff, 0x3f000001, 0x3fc00000, 0x40200000, 0x7f800000,
+                                     0x7f800001, 0x7fc00001, 0x7f7fffff) for b in (magnitude, magnitude | 1 << 31)]
+TO_INT_FLOATS += [*around(2**31, -2**31, 2**32, 2**63, -2**63, digits=24)]
+# Pairs, each input in every place.
+PACKED_TO_INT_DOUBLES = [f'{a:#x}, {b:#x}' for a, b in zip(TO_INT_DOUBLES, TO_INT_DOUBLES[7:] + TO_INT_DOUBLES[:7])]
+PACKED_TO_INT_FLOATS = [f'{b << 32 | a:#x}, {d << 32 | c:#x}' for a, b, c, d in zip(
+    *(TO_INT_FLOATS[n:] + TO_INT_FLOATS[:n] for n in (0, 5, 11, 18)))]
+
+
 def test(name, inputs, body, ignore='', avx=False):
     lines = [f'TEST_BEGIN_64(MG_{name}, 2)']
     if ignore.strip():
@@ -246,11 +272,9 @@ def vectors():
             ('comisd', PACKED_DOUBLES, 'QWORD'), ('ucomisd', PACKED_DOUBLES, 'QWORD'),
             ('movshdup', PACKED_FLOATS, 'XMMWORD'), ('movsldup', PACKED_FLOATS, 'XMMWORD'),
             ('movddup', PACKED_DOUBLES, 'QWORD'), ('cvtdq2ps', PACKED_INTS, 'XMMWORD'),
-            ('cvtdq2pd', PACKED_INTS, 'QWORD'), ('cvtps2dq', PACKED_FLOATS, 'XMMWORD'),
-            ('cvttps2dq', PACKED_FLOATS, 'XMMWORD'), ('cvtps2pd', PACKED_FLOATS, 'QWORD')):
+            ('cvtdq2pd', PACKED_INTS, 'QWORD'), ('cvtps2pd', PACKED_FLOATS, 'QWORD')):
         vector(op, inputs, memory, unary=True)
-    for op in 'cvtpd2dq cvttpd2dq cvtpd2ps'.split():
-        vector(op, PACKED_DOUBLES, unary=True, avx=False)
+    vector('cvtpd2ps', PACKED_DOUBLES, unary=True, avx=False)
     for op in 'movaps movapd movdqa movups movupd movdqu'.split():
         test(f'{op}_x_m', PACKED_INTS, f'{LOAD} ; {STORE} ; {op} xmm2, [r8]')
     for op in 'movaps movapd movdqa movups movupd movdqu movntdq movntps movntpd'.split():
@@ -261,6 +285,45 @@ def vectors():
                              ('pextrq', 'rax', 'QWORD', 1)):
         test(f'{op}_r', PACKED_INTS, f'{LOAD} ; {op} {r}, xmm1, {n}')
         test(f'{op}_m', PACKED_INTS, f'{LOAD} ; push rax ; {op} {memory} PTR [rsp], xmm1, {n}')
+
+
+def to_integers():
+    """x86 processors give the integer with only its top bit set for a NaN and for a number out of range."""
+    for t in '', 't':
+        op = f'cvt{t}ps2dq'
+        vector(op, PACKED_TO_INT_FLOATS, unary=True)
+        test(f'v{op}_y_y', PACKED_TO_INT_FLOATS, f'{LOAD_YMM} ; v{op} ymm2, ymm1', avx=True)
+        test(f'v{op}_y_m', PACKED_TO_INT_FLOATS, f'{LOAD_YMM} ; v{op} ymm2, YMMWORD PTR [r8]', avx=True)
+        op = f'cvt{t}pd2dq'
+        vector(op, PACKED_TO_INT_DOUBLES, unary=True, avx=False)
+        for form, load, operand in (('x_x', LOAD, 'xmm1'), ('x_m', f'{LOAD} ; {STORE}', 'XMMWORD PTR [r8]'),
+                                    ('x_y', LOAD_YMM, 'ymm1'), ('x_m256', LOAD_YMM, 'YMMWORD PTR [r8]')):
+            test(f'v{op}_{form}', PACKED_TO_INT_DOUBLES, f'{load} ; v{op} xmm2, {operand}', avx=True)
+        for p, inputs, memory in ('s', PACKED_TO_INT_FLOATS, 'DWORD'), ('d', PACKED_TO_INT_DOUBLES, 'QWORD'):
+            op = f'cvt{t}s{p}2si'
+            for size, a in (32, 'eax'), (64, 'rax'):
+                for v in '', 'v':
+                    test(f'{v}{op}_r{size}', inputs, f'{SET} ; {v}{op} {a}, xmm4', avx=v != '')
+                    test(f'{v}{op}_m{size}', inputs, f'{SET} ; {v}{op} {a}, {memory} PTR [rsp]', avx=v != '')
+
+    # The x87's own format, as the number's digits and its sign and exponent; then the two exceptions these can report.
+    # No signalling NaN, and no exception from FLD: lifted FLD treats a number in this format as it does the others.
+    x87 = []
+    for sign in 0, 0x8000:
+        for exponent, digits in ((0, 0), (0, 1), (0x3ffe, 1 << 63), (0x3ffe, 2**64 - 1), (0x3fff, 3 << 62),
+                                 (0x4000, 5 << 61), (0x7fff, 1 << 63), (0x7fff, 3 << 62 | 1), (0x7ffe, 2**64 - 1),
+                                 (0x400e, 1 << 63), (0x401e, 1 << 63), (0x403e, 1 << 63),
+                                 (0x400d, 0xfffe << 48), (0x400d, 0xffff << 48), (0x400d, (0xffff << 48) - 1),
+                                 (0x400e, 0x80008 << 44), (0x400e, (0x80008 << 44) + 1), (0x400e, 0x8001 << 48),
+                                 (0x401d, 2**64 - 2**33), (0x401d, 2**64 - 2**32), (0x401d, 2**64 - 2**32 - 1),
+                                 (0x401e, (1 << 63) + (1 << 31)), (0x401e, (1 << 63) + (1 << 31) + 1),
+                                 (0x401e, (1 << 63) + (1 << 32)), (0x403d, 2**64 - 1), (0x403d, 2**64 - 2),
+                                 (0x403d, 2**64 - 3), (0x403e, (1 << 63) + 1), (0x401f, 5 << 61)):
+            x87.append(f'{digits:#x}, {sign | exponent:#x}')
+    for op, sizes in ('fist', (16, 32)), ('fistp', (16, 32, 64)), ('fisttp', (16, 32, 64)):
+        for size in sizes:
+            test(f'{op}{size}', x87, f'push ARG2_64 ; push ARG1_64 ; fld TBYTE PTR [rsp] ; fnclex ; {op} {MEM[size]} ; '
+                 'fnstsw ax ; and eax, 0x21', 'AF')
 
 
 def shifts_of_bytes():
@@ -310,9 +373,6 @@ def scalars():
             test(f'cvtsi2s{p}_m{size}', DISTINCT + INTS, f'{SET} ; cvtsi2s{p} xmm4, {MEM[size]}')
             test(f'vcvtsi2s{p}_r{size}', DISTINCT + INTS, f'{SET} ; vcvtsi2s{p} xmm6, xmm4, {argument}', avx=True)
             test(f'vcvtsi2s{p}_m{size}', DISTINCT + INTS, f'{SET} ; vcvtsi2s{p} xmm6, xmm4, {MEM[size]}', avx=True)
-            for op in f'cvts{p}2si', f'cvtts{p}2si':
-                test(f'{op}_r{size}', inputs, f'{SET} ; {op} {a}, xmm4')
-                test(f'{op}_m{size}', inputs, f'{SET} ; {op} {a}, {m}')
         test(f'movs{p}_r', inputs, f'{SET} ; movs{p} xmm4, xmm5')
         test(f'movs{p}_load', inputs, f'{SET} ; movs{p} xmm4, {m}')
         test(f'movs{p}_store', inputs, f'{SET} ; movs{p} {m}, xmm4')
@@ -341,5 +401,5 @@ def scalars():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in integers, bit_tests, shifts, vectors, shifts_of_bytes, scalars:
+    for section in integers, bit_tests, shifts, vectors, to_integers, shifts_of_bytes, scalars:
         section()

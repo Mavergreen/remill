@@ -1,0 +1,363 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Convert to integers as x86 does, on every target
+
+x86 processors give the lowest integer for a NaN and for a number out of
+the integer's range. remill converted with LLVM's fptosi, whose result
+is undefined for those, and used that result for:
+
+- a NaN, since its check, `max_int < |val|`, is false for one;
+- 2^63, and 2^31 as a float, since the highest integer, as max_int,
+  rounds up to them;
+- any number out of range, in CVTSS2SI and CVTTSS2SI to 64 bits, which
+  had no check.
+
+On x86, fptosi is the processor's own instruction and gives the right
+answer. Compiled for AArch64, it gives 0 or the highest integer.
+Measured with LLVM 22.1.8, on 1105 results of 13 instructions: compiled
+for x86_64, all equalled an i7-8700B's; compiled for AArch64 and run by
+qemu-aarch64 10.2.1, 197 differed, and none does now.
+
+The bounds are now the lowest integer and its negation, exact in every
+format, and a NaN is within neither. FPREM, which had no check, uses the
+same conversion. So do FIST, FISTP and FISTTP, which converted once more
+with no check to see which exceptions that raised; they now tell from the
+number. That does not change x87 code on x86: 360 results and exception
+flags equalled the i7-8700B's before and after. LLVM cannot compile it
+for AArch64 ("unsupported library call operation"). The float conversion
+to 16 bits, which nothing uses, checked against the 32-bit range.
+
+The X86 tests make every fptosi do what AArch64's instruction does, so
+that running them on x86 shows a semantics that depends on it.
+---
+ include/remill/Arch/Runtime/Operators.h | 58 +++++++++---------
+ lib/Arch/X86/Semantics/X87.cpp          | 97 ++++++++++++-------------------
+ tests/X86/Lift.cpp                      | 29 +++++++++
+ 3 files changed, 94 insertions(+), 90 deletions(-)
+
+diff --git a/include/remill/Arch/Runtime/Operators.h b/include/remill/Arch/Runtime/Operators.h
+index f18a5a9..10128a2 100644
+--- a/include/remill/Arch/Runtime/Operators.h
++++ b/include/remill/Arch/Runtime/Operators.h
+@@ -1692,53 +1692,51 @@ MAKE_BUILTIN(FRoundToNegativeInfinity, __builtin_floor);
+ #undef MAKE_BUILTIN_INTRINSIC
+ #undef MAKE_BUILTIN
+ 
+-ALWAYS_INLINE static int16_t Float64ToInt16(float64_t val) {
+-  auto max_int = Float64(Maximize(Int16(0)));
+-  return Select<int16_t>(FCmpLt(max_int, FAbs(val)), Int16(0x8000), Int16(val));
++// Converts `val`, less any fraction, as x86 processors do: a NaN, or a number
++// out of the integer's range, gives the lowest integer. The bounds are exact in
++// every floating point type, as the highest integer is not, and no conversion is
++// used whose result the target may choose.
++template <typename I, typename F>
++ALWAYS_INLINE static I FloatToIntOrLowest(F val) {
++  const I lowest_int = Minimize(I(0));
++  const F lowest = static_cast<F>(lowest_int);
++  return (lowest <= val && val < -lowest) ? static_cast<I>(val) : lowest_int;
+ }
+ 
+-ALWAYS_INLINE static int32_t Float64ToInt32(float64_t val) {
+-  auto max_int = Float64(Maximize(Int32(0)));
+-  return Select<int32_t>(FCmpLt(max_int, FAbs(val)), Int32(0x80000000),
+-                         Int32(val));
++ALWAYS_INLINE static int16_t Float32ToInt16(float32_t val) {
++  return FloatToIntOrLowest<int16_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int16_t Float80ToInt16(float80_t val) {
+-	auto max_int = Float80(Float64(Maximize(Int16(0))));
+-  return Select<int16_t>(FCmpLt80(max_int, FAbs80(val)), Int16(0x8000), Int16(val));
++ALWAYS_INLINE static int32_t Float32ToInt32(float32_t val) {
++  return FloatToIntOrLowest<int32_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int32_t Float80ToInt32(float80_t val) {
+-  auto max_int = Float80(Float64(Maximize(Int32(0))));
+-  return Select<int32_t>(FCmpLt80(max_int, FAbs80(val)), Int32(0x80000000),
+-                         Int32(val));
++ALWAYS_INLINE static int64_t Float32ToInt64(float32_t val) {
++  return FloatToIntOrLowest<int64_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int16_t Float32ToInt16(float32_t val) {
+-  auto max_int = Float32(Maximize(Int32(0)));
+-  return Select<int16_t>(FCmpLt(max_int, FAbs(val)), Int16(0x8000), Int16(val));
++ALWAYS_INLINE static int16_t Float64ToInt16(float64_t val) {
++  return FloatToIntOrLowest<int16_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int32_t Float32ToInt32(float32_t val) {
+-  auto max_int = Float32(Maximize(Int32(0)));
+-  return Select<int32_t>(FCmpLt(max_int, FAbs(val)), Int32(0x80000000),
+-                         Int32(val));
++ALWAYS_INLINE static int32_t Float64ToInt32(float64_t val) {
++  return FloatToIntOrLowest<int32_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int64_t Float32ToInt64(float32_t val) {
+-  return Int64(val);
++ALWAYS_INLINE static int64_t Float64ToInt64(float64_t val) {
++  return FloatToIntOrLowest<int64_t>(val);
+ }
+ 
+-ALWAYS_INLINE static int64_t Float64ToInt64(float64_t val) {
+-  auto max_int = Float64(Maximize(Int64(0)));
+-  return Select<int64_t>(FCmpLt(max_int, FAbs(val)),
+-                         Int64(0x8000000000000000LL), Int64(val));
++ALWAYS_INLINE static int16_t Float80ToInt16(float80_t val) {
++  return FloatToIntOrLowest<int16_t>(static_cast<native_float80_t>(val));
++}
++
++ALWAYS_INLINE static int32_t Float80ToInt32(float80_t val) {
++  return FloatToIntOrLowest<int32_t>(static_cast<native_float80_t>(val));
+ }
+ 
+ ALWAYS_INLINE static int64_t Float80ToInt64(float80_t val) {
+-  auto max_int = Float80(Float64(Maximize(Int64(0))));
+-  return Select<int64_t>(FCmpLt80(max_int, FAbs80(val)),
+-                         Int64(0x8000000000000000LL), Int64(val));
++  return FloatToIntOrLowest<int64_t>(static_cast<native_float80_t>(val));
+ }
+ 
+ ALWAYS_INLINE static float32_t FRoundToNearestEven32(float32_t val) {
+diff --git a/lib/Arch/X86/Semantics/X87.cpp b/lib/Arch/X86/Semantics/X87.cpp
+index c124160..741426b 100644
+--- a/lib/Arch/X86/Semantics/X87.cpp
++++ b/lib/Arch/X86/Semantics/X87.cpp
+@@ -364,6 +364,12 @@ DEF_FPU_SEM(DoF2XM1) {
+   return memory;
+ }
+ 
++// The absolute value's low byte, which the lowest integer has too.
++ALWAYS_INLINE static uint8_t QuotientLowBits(int64_t quot) {
++  auto bits = TruncTo<uint8_t>(Unsigned(quot));
++  return Select(SCmpLt(quot, 0_s64), UNeg(bits), bits);
++}
++
+ DEF_FPU_SEM(DoFPREM) {
+   SetFPUIpOp();
+   auto st0 = Read(X87_ST0);
+@@ -371,8 +377,8 @@ DEF_FPU_SEM(DoFPREM) {
+   auto rem = __builtin_fmod_f80(st0, st1);
+   Write(X87_ST0, Float80(rem));
+ 
+-  auto quot = Int64(FTruncTowardZero(FDiv(st0, st1)));
+-  auto quot_lsb = TruncTo<uint8_t>(UInt64(SAbs(quot)));
++  auto quot = Float80ToInt64(FTruncTowardZero80(FDiv80(st0, st1)));
++  auto quot_lsb = QuotientLowBits(quot);
+   state.sw.c0 = UAnd(UShr(quot_lsb, 2_u8), 1_u8);  // Q2.
+   state.sw.c2 = 0;  // Assumes it's not a partial remainder.
+   state.sw.c1 = UAnd(UShr(quot_lsb, 0_u8), 1_u8);  // Q0.
+@@ -387,7 +393,7 @@ DEF_FPU_SEM(DoFPREM1) {
+   auto rem = __builtin_remainder_f80(st0, st1);
+   Write(X87_ST0, Float80(rem));
+   auto quot = Float80ToInt64(FDiv80(st0, st1));
+-  auto quot_lsb = TruncTo<uint8_t>(UInt64(SAbs(quot)));
++  auto quot_lsb = QuotientLowBits(quot);
+   state.sw.c0 = UAnd(UShr(quot_lsb, 2_u8), 1_u8);  // Q2.
+   state.sw.c2 = 0;  // Assumes it's not a partial remainder.
+   state.sw.c1 = UAnd(UShr(quot_lsb, 0_u8), 1_u8);  // Q0.
+@@ -804,45 +810,39 @@ DEF_FPU_SEM(FSTPmem, T dst, RF80W src) {
+   return FSTP(memory, state, dst, src, pc, fop);
+ }
+ 
+-template <typename C1, typename C2>
+-DEF_HELPER(ConvertToInt, C1 cast, C2 convert, native_float80_t input)
+-    ->decltype(cast(input)) {
+-  auto rounded = FRoundUsingMode80(input);
+-  auto casted = CheckedFloatUnaryOp(state, cast, rounded);
++// An integer that is not equal to the number it came from is the one that stands
++// for a NaN or a number out of range.
++template <typename C>
++DEF_HELPER(ConvertRoundedToInt, C convert, native_float80_t input,
++           native_float80_t rounded)
++    ->decltype(convert(rounded)) {
+   auto converted = convert(rounded);
+-  auto back = static_cast<native_float80_t>(converted);
+-
+-  if (!state.sw.ie && !state.sw.pe) {
+-    if (converted != casted || IsInfinite(input) || IsNaN(input)) {
+-      state.sw.ie = 1;
+-      state.sw.pe = 0;
+-    } else {
+-      if (back != rounded) {
+-        state.sw.ie = static_cast<uint8_t>(FAbs80(back) < FAbs80(input));
+-        state.sw.pe = 1 - state.sw.ie;
+-      } else {
+-        state.sw.pe = static_cast<uint8_t>(rounded != input);
+-        state.sw.ie = 0;
+-      }
+-    }
++  if (static_cast<native_float80_t>(converted) != rounded) {
++    state.sw.ie = 1;
++  } else if (rounded != input) {
++    state.sw.pe = 1;
+   }
+-
+   return converted;
+ }
+ 
++template <typename C>
++DEF_HELPER(ConvertToInt, C convert, native_float80_t input)
++    ->decltype(convert(input)) {
++  return ConvertRoundedToInt(memory, state, convert, input,
++                             FRoundUsingMode80(input));
++}
++
+ DEF_FPU_SEM(FISTm16, M16W dst, RF80W src) {
+   SetFPUIpOp();
+   SetFPUDp(dst);
+-  auto res =
+-      ConvertToInt(memory, state, Int16<float80_t>, Float80ToInt16, Read(src));
++  auto res = ConvertToInt(memory, state, Float80ToInt16, Read(src));
+   Write(dst, Unsigned(res));
+   return memory;
+ }
+ 
+ DEF_FPU_SEM(FISTm32, M32W dst, RF80W src) {
+   SetFPUIpOp();
+-  auto res =
+-      ConvertToInt(memory, state, Int32<float80_t>, Float80ToInt32, Read(src));
++  auto res = ConvertToInt(memory, state, Float80ToInt32, Read(src));
+   Write(dst, Unsigned(res));
+   return memory;
+ }
+@@ -862,8 +862,7 @@ DEF_FPU_SEM(FISTPm32, M32W dst, RF80W src) {
+ DEF_FPU_SEM(FISTPm64, M64W dst, RF80W src) {
+   SetFPUIpOp();
+   SetFPUDp(dst);
+-  auto res =
+-      ConvertToInt(memory, state, Int64<float80_t>, Float80ToInt64, Read(src));
++  auto res = ConvertToInt(memory, state, Float80ToInt64, Read(src));
+   Write(dst, Unsigned(res));
+   (void) POP_X87_STACK();
+   return memory;
+@@ -904,38 +903,18 @@ DEF_ISEL(FINCSTP) = DoFINCSTP;
+ // TODO(pag): According to XED: empty top of stack behavior differs from FSTP
+ IF_32BIT(DEF_ISEL(FSTPNCE_X87_ST0) = FSTP<RF80W>;)
+ 
+-template <typename C1, typename C2>
+-DEF_HELPER(TruncateToInt, C1 cast, C2 convert, float80_t input)
+-    ->decltype(cast(input)) {
+-  auto truncated = FTruncTowardZero80(input);
+-  auto casted = CheckedFloatUnaryOp(state, cast, truncated);
+-  auto converted = convert(truncated);
+-  auto back = static_cast<float80_t>(converted);
+-
+-  if (!state.sw.ie && !state.sw.pe) {
+-    if (converted != casted || IsInfinite(input) || IsNaN(input)) {
+-      state.sw.ie = 1;
+-      state.sw.pe = 0;
+-    } else {
+-      if (back != truncated) {
+-        state.sw.ie = static_cast<uint8_t>(FAbs80(back) < FAbs80(input));
+-        state.sw.pe = 1 - state.sw.ie;
+-      } else {
+-        state.sw.pe = static_cast<uint8_t>(truncated != input);
+-        state.sw.ie = 0;
+-      }
+-    }
+-  }
+-
+-  return converted;
++template <typename C>
++DEF_HELPER(TruncateToInt, C convert, native_float80_t input)
++    ->decltype(convert(input)) {
++  return ConvertRoundedToInt(memory, state, convert, input,
++                             FTruncTowardZero80(input));
+ }
+ 
+ namespace {
+ DEF_FPU_SEM(FISTTPm16, M16W dst, RF80W src) {
+   SetFPUIpOp();
+   SetFPUDp(dst);
+-  auto res =
+-      TruncateToInt(memory, state, Int16<float80_t>, Float80ToInt16, Read(src));
++  auto res = TruncateToInt(memory, state, Float80ToInt16, Read(src));
+   Write(dst, Unsigned(res));
+   (void) POP_X87_STACK();
+   return memory;
+@@ -944,8 +923,7 @@ DEF_FPU_SEM(FISTTPm16, M16W dst, RF80W src) {
+ DEF_FPU_SEM(FISTTPm32, M32W dst, RF80W src) {
+   SetFPUIpOp();
+   SetFPUDp(dst);
+-  auto res =
+-      TruncateToInt(memory, state, Int32<float80_t>, Float80ToInt32, Read(src));
++  auto res = TruncateToInt(memory, state, Float80ToInt32, Read(src));
+   Write(dst, Unsigned(res));
+   (void) POP_X87_STACK();
+   return memory;
+@@ -954,8 +932,7 @@ DEF_FPU_SEM(FISTTPm32, M32W dst, RF80W src) {
+ DEF_FPU_SEM(FISTTPm64, M64W dst, RF80W src) {
+   SetFPUIpOp();
+   SetFPUDp(dst);
+-  auto res =
+-      TruncateToInt(memory, state, Int64<float80_t>, Float80ToInt64, Read(src));
++  auto res = TruncateToInt(memory, state, Float80ToInt64, Read(src));
+   Write(dst, Unsigned(res));
+   (void) POP_X87_STACK();
+   return memory;
+diff --git a/tests/X86/Lift.cpp b/tests/X86/Lift.cpp
+index 6cedfd9..6dc8b52 100644
+--- a/tests/X86/Lift.cpp
++++ b/tests/X86/Lift.cpp
+@@ -18,7 +18,10 @@
+ #include <glog/logging.h>
+ #include <llvm/IR/Function.h>
+ #include <llvm/IR/GlobalValue.h>
++#include <llvm/IR/IRBuilder.h>
++#include <llvm/IR/InstIterator.h>
+ #include <llvm/IR/Instructions.h>
++#include <llvm/IR/Intrinsics.h>
+ #include <llvm/IR/LLVMContext.h>
+ #include <llvm/IR/Module.h>
+ #include <llvm/IR/Type.h>
+@@ -31,6 +34,7 @@
+ #include <memory>
+ #include <sstream>
+ #include <string>
++#include <vector>
+ 
+ #include "remill/Arch/Arch.h"
+ #include "remill/Arch/Instruction.h"
+@@ -101,6 +105,29 @@ class TestTraceManager : public remill::TraceManager {
+   std::unordered_map<uint64_t, llvm::Function *> traces;
+ };
+ 
++// LLVM leaves open what a conversion to an integer gives for a NaN or a number
++// out of range. On x86 it gives what x86's instructions give, which can hide a
++// semantics that relies on it. So make each do what Arm's instructions do: give 0
++// or the nearest integer.
++static void SaturateConversionsToInt(llvm::Module &module) {
++  std::vector<llvm::FPToSIInst *> conversions;
++  for (auto &func : module) {
++    for (auto &inst : llvm::instructions(func)) {
++      if (auto conversion = llvm::dyn_cast<llvm::FPToSIInst>(&inst)) {
++        conversions.push_back(conversion);
++      }
++    }
++  }
++  for (auto conversion : conversions) {
++    llvm::IRBuilder<> ir(conversion);
++    conversion->replaceAllUsesWith(ir.CreateIntrinsic(
++        llvm::Intrinsic::fptosi_sat,
++        {conversion->getType(), conversion->getOperand(0)->getType()},
++        {conversion->getOperand(0)}));
++    conversion->eraseFromParent();
++  }
++}
++
+ }  // namespace
+ 
+ extern "C" int main(int argc, char *argv[]) {
+@@ -157,6 +184,8 @@ extern "C" int main(int argc, char *argv[]) {
+     lifted_trace->setName(ss.str());
+   }
+ 
++  SaturateConversionsToInt(*module);
++
+   DLOG(INFO) << "Serializing bitcode to " << FLAGS_bc_out;
+   auto host_arch =
+       remill::Arch::Build(&context, os_name, remill::GetArchName(REMILL_ARCH));
