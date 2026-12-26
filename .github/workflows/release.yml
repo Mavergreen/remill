@@ -60,8 +60,13 @@ jobs:
             sh "$SHIPYARD_SCRIPTS/release-decision.sh" --product remill --repo "$GITHUB_REPOSITORY" --as-main > "$RUNNER_TEMP/as-main"
             cat "$RUNNER_TEMP/as-main"
             as_main_publish="$(get as_main_publish "$RUNNER_TEMP/as-main")"
-            sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product remill --version "$(get as_main_version "$RUNNER_TEMP/as-main")" \
-              --sha "$GITHUB_SHA" --mode "$(get as_main_mode "$RUNNER_TEMP/as-main")" --publishing no --if-merged-publishes "$as_main_publish"
+            as_main_version="$(get as_main_version "$RUNNER_TEMP/as-main")"
+            as_main_mode="$(get as_main_mode "$RUNNER_TEMP/as-main")"
+            sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product remill --version "$as_main_version" \
+              --sha "$GITHUB_SHA" --mode "$as_main_mode" --publishing no --if-merged-publishes "$as_main_publish"
+            # spec: shipyard's release-decision.sh, --as-main -- the pull request builds and tests the version its merge
+            #       publishes, not the one its own ref derives. If main moves first, main derives and checks its own.
+            if [ "$as_main_publish" = yes ]; then version=$as_main_version; mode=$as_main_mode; fi
           else
             sh "$SHIPYARD_SCRIPTS/check-release-version.sh" --product remill --version "$version" --sha "$GITHUB_SHA" \
               --mode "$mode" --publishing "$publish"
