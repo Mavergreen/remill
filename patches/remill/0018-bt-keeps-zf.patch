@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Leave ZF alone in BT, BTS, BTR and BTC
+
+Intel's manual says that these change CF, leave ZF unaffected, and leave
+OF, SF, AF and PF undefined. remill cleared all five. On a Xeon
+E5-1650 v2 each of the four left ZF as it was, and the lifted code
+cleared it: with a register or an immediate bit number, a register or
+memory operand, and 16, 32 or 64 bits.
+---
+ lib/Arch/X86/Semantics/BITBYTE.cpp | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/lib/Arch/X86/Semantics/BITBYTE.cpp b/lib/Arch/X86/Semantics/BITBYTE.cpp
+index 7a8a82c..7c85e8c 100644
+--- a/lib/Arch/X86/Semantics/BITBYTE.cpp
++++ b/lib/Arch/X86/Semantics/BITBYTE.cpp
+@@ -155,7 +155,6 @@ namespace {
+   do { \
+     UndefFlag(of); \
+     UndefFlag(sf); \
+-    UndefFlag(zf); \
+     UndefFlag(af); \
+     UndefFlag(pf); \
+   } while (false)

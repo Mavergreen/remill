@@ -1,0 +1,1 @@
+Lifted bt, bts, btr and btc cleared the zero flag, and now leave it alone.
