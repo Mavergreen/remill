@@ -1,0 +1,1 @@
+Lifted palignr gave a wrong result for shifts longer than the register, and is now right for every immediate.

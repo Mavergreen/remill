@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Shift by every immediate in PALIGNR
+
+PALIGNR shifts its two sources, joined, right by imm8 bytes, and shifts
+in zeroes. The shift was computed as (imm8 * 8) mod 65 bits for MMX
+registers and mod 129 for XMM, with the product already cut to 8 bits.
+Lifted and run over all 256 immediates against a Xeon E5-1650 v2, that
+was wrong for every immediate of 9 and above with MMX registers, and of
+17 and above with XMM.
+
+Compute the three ranges: within the second source, within the first,
+and beyond both. remill has no semantics for VPALIGNR.
+---
+ lib/Arch/X86/Semantics/MMX.cpp | 59 ++++++++++++++++------------------
+ 1 file changed, 27 insertions(+), 32 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/MMX.cpp b/lib/Arch/X86/Semantics/MMX.cpp
+index 9439531..e2be348 100644
+--- a/lib/Arch/X86/Semantics/MMX.cpp
++++ b/lib/Arch/X86/Semantics/MMX.cpp
+@@ -1224,46 +1224,41 @@ IF_64BIT(IF_AVX(DEF_ISEL(VPEXTRQ_GPR64q_XMMdq_IMMb) = PEXTRQ<R64W, V128>;))
+ namespace {
+ template <typename S2>
+ DEF_SEM(PALIGNR_64, V64W dst, V64 src1, S2 src2, I8 imm1) {
+-  auto src1_vec = UReadV64(src1);
+-  auto src2_vec = UReadV64(src2);
+-  auto shift = URem(static_cast<uint64_t>(UMul(Read(imm1), 0x8_u8)), 65_u64);
+   auto dst_vec = UClearV64(UReadV64(dst));
++  auto high = UExtractV64(UReadV64(src1), 0);
++  auto low = UExtractV64(UReadV64(src2), 0);
+ 
+-  // Concat src and dst and right shift the bits
+-  auto src1_elem = UExtractV64(src1_vec, 0);
+-  auto src2_elem = UExtractV64(src2_vec, 0);
+-  auto zero_shift = UCmpEq(shift, 0_u64);
+-  auto max_shift = UCmpEq(shift, 64_u64);
+-
+-  auto src1_elem_high =
+-      Select(zero_shift, 0_u64, UShl(src1_elem, USub(64_u64, shift)));
+-
+-  auto src2_elem_low = Select(max_shift, src1_elem, UShr(src2_elem, shift));
+-
+-  auto combined = UOr(src1_elem_high, src2_elem_low);
+-  UWriteV64(dst, UInsertV64(dst_vec, 0, combined));
++  // Shift the concatenation of the two sources right, by up to 255 bytes.
++  auto shift = UMul(ZExtTo<uint64_t>(Read(imm1)), 8_u64);
++  auto res = 0_u64;
++  if (shift == 0_u64) {
++    res = low;
++  } else if (shift < 64_u64) {
++    res = UOr(UShl(high, USub(64_u64, shift)), UShr(low, shift));
++  } else if (shift < 128_u64) {
++    res = UShr(high, USub(shift, 64_u64));
++  }
++  UWriteV64(dst, UInsertV64(dst_vec, 0, res));
+   return memory;
+ }
+ 
+ template <typename S2>
+ DEF_SEM(PALIGNR_128, V128W dst, V128 src1, S2 src2, I8 imm1) {
+-  auto src1_vec = UReadV128(src1);
+-  auto src2_vec = UReadV128(src2);
+-  auto shift = URem(static_cast<uint128_t>(UMul(Read(imm1), 0x8_u8)), 129_u128);
+   auto dst_vec = UClearV128(UReadV128(dst));
+-
+-  // Concat src and dst and right shift the bits
+-  auto src1_elem = UExtractV128(src1_vec, 0);
+-  auto src2_elem = UExtractV128(src2_vec, 0);
+-  auto zero_shift = UCmpEq(shift, 0_u128);
+-  auto max_shift = UCmpEq(shift, 128_u128);
+-
+-  auto src1_elem_high =
+-      Select(zero_shift, 0_u128, UShl(src1_elem, USub(128_u128, shift)));
+-  auto src2_elem_low = Select(max_shift, src1_elem, UShr(src2_elem, shift));
+-
+-  auto combined = UOr(src1_elem_high, src2_elem_low);
+-  UWriteV128(dst, UInsertV128(dst_vec, 0, combined));
++  auto high = UExtractV128(UReadV128(src1), 0);
++  auto low = UExtractV128(UReadV128(src2), 0);
++
++  // Shift the concatenation of the two sources right, by up to 255 bytes.
++  auto shift = UMul(ZExtTo<uint128_t>(Read(imm1)), 8_u128);
++  auto res = 0_u128;
++  if (shift == 0_u128) {
++    res = low;
++  } else if (shift < 128_u128) {
++    res = UOr(UShl(high, USub(128_u128, shift)), UShr(low, shift));
++  } else if (shift < 256_u128) {
++    res = UShr(high, USub(shift, 128_u128));
++  }
++  UWriteV128(dst, UInsertV128(dst_vec, 0, res));
+   return memory;
+ }
+ 
