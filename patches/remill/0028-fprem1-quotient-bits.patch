@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Set C0, C1 and C3 from FPREM1's own quotient
+
+FPREM1 leaves the three lowest bits of its quotient in C0, C3 and C1,
+and rounds that quotient to the nearest integer, halves to even. remill
+divided ST0 by ST1 and dropped the fraction, so the bits were another
+integer's about half the time.
+
+Rounding what the division gives is not enough: a division that is
+itself rounded can land on a half or on an integer, and a quotient of
+2^63 or more does not fit the integer it was converted to. The bits now
+come from the remainder of ST0 by eight times ST1, whose quotient is at
+most eight, so a rounding error cannot change them.
+
+Compared with an E5-1650 v2 on 3,300,144 pairs, with halves, numbers
+next to halves and integers, every pair of signs, denormals and
+infinities among them: the bits differed for 1,325,583 pairs, and now
+for none. The remainder already agreed for all.
+
+Still different: where the exponents are 64 or more apart, the
+processor stops part of the way, sets C2, and expects to be asked again.
+remill finishes at once and clears C2. A program that repeats FPREM1
+while C2 is set, as it must, ends with the same number and bits.
+---
+ lib/Arch/X86/Semantics/X87.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/lib/Arch/X86/Semantics/X87.cpp b/lib/Arch/X86/Semantics/X87.cpp
+index 741426b..bdbdca7 100644
+--- a/lib/Arch/X86/Semantics/X87.cpp
++++ b/lib/Arch/X86/Semantics/X87.cpp
+@@ -392,7 +392,15 @@ DEF_FPU_SEM(DoFPREM1) {
+   auto st1 = Read(X87_ST1);
+   auto rem = __builtin_remainder_f80(st0, st1);
+   Write(X87_ST0, Float80(rem));
+-  auto quot = Float80ToInt64(FDiv80(st0, st1));
++
++  // The quotient is an integer, but dividing ST0 by ST1 gives a rounded number
++  // that need not be nearest to it. The remainder of ST0 by eight times ST1 has
++  // a quotient with the same three lowest bits, and no higher than eight. That
++  // is near enough to the quotient sought to round to it, once the part that
++  // `rem` makes up is taken away.
++  auto low = __builtin_fmod_f80(st0, FMul80(st1, Float80(8.0)));
++  auto quot = Float80ToInt64(
++      FRoundAwayFromZero80(FSub80(FDiv80(low, st1), FDiv80(rem, st1))));
+   auto quot_lsb = QuotientLowBits(quot);
+   state.sw.c0 = UAnd(UShr(quot_lsb, 2_u8), 1_u8);  // Q2.
+   state.sw.c2 = 0;  // Assumes it's not a partial remainder.

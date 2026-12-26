@@ -360,6 +360,34 @@ def to_integers():
                  'fnstsw ax ; and eax, 0x21', 'AF')
 
 
+def nearest_remainders():
+    """FPREM1, and the three lowest bits of its quotient, which it leaves in C0, C3 and C1. ST0's exponent is `apart`
+    more than ST1's. From 64 on the processor takes more than one FPREM1 to finish, and says so in C2, so the test repeats
+    it as a program must; the bits it then has are the whole quotient's."""
+    def normal(n):
+        return n << (64 - n.bit_length())
+
+    for apart in 0, 1, 2, 3, 10, 40, 61, 62, 63, 64, 100, 1000:
+        pairs = [(1 << 63, 1 << 63), (2**64 - 1, 1 << 63), (1 << 63, 2**64 - 1),
+                 (0x9e3779b97f4a7c15, 0xc2b2ae3d27d4eb4f), (0xd1b54a32d192ed03, 0x8ebc6af09c88c6e3),
+                 (0xf58476d1ce4e5b97, 0xaaaaaaaaaaaaaaab)]
+        # A quotient in the middle of two integers, the lower odd and then even, and the numbers next to it.
+        for divisor in 3, 0xfffd:
+            for lower in 1, 2, 5, 6:
+                a = normal((2 * lower + 1) * divisor)
+                pairs += [(a, normal(divisor)), (a - 1, normal(divisor)), (a + 1, normal(divisor))]
+        # The number just below a multiple of ST1. Divided, it rounds to the integer above.
+        for b in 2**64 - 1, 2**64 - 3, 0xc000000000000001:
+            for k in 3, 5, 6, 7:
+                multiple = k * b
+                pairs.append((multiple >> (multiple.bit_length() - 64), b))
+        for signs, sign0, sign1 in ('', 0, 0), ('_minus_plus', 1, 0), ('_plus_minus', 0, 1), ('_minus_minus', 1, 1):
+            test(f'fprem1_{apart}{signs}', [f'{a:#x}, {b:#x}' for a, b in pairs],
+                 f'mov eax, {0x3fff | sign1 << 15:#x} ; push rax ; push ARG2_64 ; fld TBYTE PTR [rsp] ; '
+                 f'mov eax, {0x3fff + apart | sign0 << 15:#x} ; push rax ; push ARG1_64 ; fld TBYTE PTR [rsp] ; '
+                 '77: fprem1 ; fnstsw ax ; test ah, 4 ; jnz 77b ; and eax, 0x4700', 'AF')
+
+
 def shifts_of_bytes():
     """The sources are concatenated and shifted right by any number of bytes up to 255."""
     set_mmx = 'push ARG1_64 ; push ARG2_64 ; movq mm1, [rsp + 8] ; movq mm2, [rsp]'
@@ -435,5 +463,6 @@ def scalars():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in integers, bit_tests, shifts, vectors, whole_vectors, to_integers, shifts_of_bytes, scalars:
+    for section in (integers, bit_tests, shifts, vectors, whole_vectors, to_integers, nearest_remainders,
+                    shifts_of_bytes, scalars):
         section()
