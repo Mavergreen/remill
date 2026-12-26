@@ -21,6 +21,9 @@ INTS = ['0, 0', '1, 1', '0xffffffffffffffff, 1', '0x7fffffffffffffff, 1', '0x800
         '0x5a, 0xa5a5a5a5a5a5a5a5']
 PACKED_INTS = INTS + ['0x7fff8000ffff0001, 0x80007fff0001ffff', '0x00ff80017f0180ff, 0xff00017f80ff0180',
                       '0x0706050403020100, 0x8f0e0d0c0b0a0908']
+# The words whose products' sum wraps, and the bytes whose products' sums saturate, each way.
+PRODUCTS = ['0x8000800080008000, 0x8000800080008000', '0xffffffffffffffff, 0x7f7f7f7f7f7f7f7f',
+            '0x8080808080808080, 0xffffffffffffffff', '0xff80ff7f80ff7fff, 0x7f80807fff80ff7f']
 DOUBLES = [0, 1 << 63, 0x3ff0000000000000, 0xbff8000000000000, 0x4004000000000000, 0x3fe0000000000000,
            0x7ff0000000000000, 0xfff0000000000000, 0x7ff8000000000001, 0x7ff0000000000001, 1, 0x41dfffffffc00000,
            0xc1e0000000200000, 0x43e0000000000000, 0x7fefffffffffffff]
@@ -287,6 +290,16 @@ def vectors():
         test(f'{op}_m', PACKED_INTS, f'{LOAD} ; push rax ; {op} {memory} PTR [rsp], xmm1, {n}')
 
 
+def whole_vectors():
+    """The instructions whose semantics compute all of the elements together."""
+    set_mmx = 'push ARG1_64 ; push ARG2_64 ; movq mm1, [rsp + 8] ; movq mm2, [rsp]'
+    for op in 'pshufb pavgb pavgw pmaddwd pmaddubsw'.split():
+        test(f'{op}_x_x_products', PRODUCTS, f'{LOAD} ; {op} xmm1, xmm3')
+        test(f'{op}_x_m_products', PRODUCTS, f'{LOAD} ; {STORE} ; {op} xmm1, XMMWORD PTR [r8]')
+        test(f'{op}_mm_mm', PACKED_INTS + PRODUCTS, f'{set_mmx} ; {op} mm1, mm2')
+        test(f'{op}_mm_m', PACKED_INTS + PRODUCTS, f'{set_mmx} ; {op} mm1, QWORD PTR [rsp]')
+
+
 def to_integers():
     """x86 processors give the integer with only its top bit set for a NaN and for a number out of range."""
     for t in '', 't':
@@ -401,5 +414,5 @@ def scalars():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in integers, bit_tests, shifts, vectors, to_integers, shifts_of_bytes, scalars:
+    for section in integers, bit_tests, shifts, vectors, whole_vectors, to_integers, shifts_of_bytes, scalars:
         section()

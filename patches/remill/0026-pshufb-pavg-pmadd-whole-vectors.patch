@@ -1,0 +1,252 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sat, 26 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Compute PSHUFB, PAVG and PMADD on whole vectors
+
+PSHUFB, PAVGB, PAVGW, PMADDWD and PMADDUBSW took the elements out of
+their operands, computed with them one at a time and put them back, and
+LLVM rarely made one instruction of that. They now compute on vectors,
+which it does. Measured on a Xeon E5-1650 v2 with LLVM 22.1.8 at -O2 for
+Core 2, a loop that loads, computes and stores 16 bytes:
+
+              native   before     after
+    PSHUFB    0.6 ns   12.2 ns   1.9 ns
+    PAVGB     0.6 ns   10.7 ns   1.9 ns
+    PAVGW     0.6 ns    8.1 ns   1.7 ns
+    PMADDWD   0.6 ns    7.6 ns   1.2 ns
+    PMADDUBSW 0.6 ns   20.4 ns   1.8 ns
+
+They read a memory operand as 64-bit parts, not as single elements. The
+sum in PMADDWD, which wraps when all four words are 0x8000, was a signed
+one, whose overflow is undefined.
+
+Nothing here is particular to x86: for AArch64, LLVM uses TBL, URHADD,
+SMULL and SQXTN.
+---
+ lib/Arch/X86/Semantics/MMX.cpp | 177 +++++++++++++++++++++------------------
+ 1 file changed, 97 insertions(+), 80 deletions(-)
+
+diff --git a/lib/Arch/X86/Semantics/MMX.cpp b/lib/Arch/X86/Semantics/MMX.cpp
+index e2be348..ec82278 100644
+--- a/lib/Arch/X86/Semantics/MMX.cpp
++++ b/lib/Arch/X86/Semantics/MMX.cpp
+@@ -18,6 +18,48 @@
+ 
+ namespace {
+ 
++// 16 bytes, as vectors that LLVM computes with whole. It sees what an
++// instruction does to all of the elements, and can use one like it on any
++// target. Taking the elements out and putting them back one at a time hides it.
++template <typename T, size_t kNumElems>
++using Vector = T __attribute__((ext_vector_type(kNumElems)));
++
++using U8x16 = Vector<uint8_t, 16>;
++using U16x8 = Vector<uint16_t, 8>;
++using U32x4 = Vector<uint32_t, 4>;
++using U64x2 = Vector<uint64_t, 2>;
++using S8x16 = Vector<int8_t, 16>;
++using S16x8 = Vector<int16_t, 8>;
++using S32x4 = Vector<int32_t, 4>;
++using U16x16 = Vector<uint16_t, 16>;
++using U32x8 = Vector<uint32_t, 8>;
++using S32x8 = Vector<int32_t, 8>;
++
++// Reads a 16-byte operand, or an 8-byte one and 8 bytes of zeros.
++template <typename V, typename S>
++ALWAYS_INLINE static V ReadVector(Memory *memory, S src) {
++  auto src_vec = UReadV64(src);
++  static_assert(NumVectorElems(src_vec) <= 2, "Vector operand is too wide.");
++  U64x2 qwords = {0, 0};
++  _Pragma("unroll") for (size_t i = 0; i < NumVectorElems(src_vec); i++) {
++    qwords[i] = UExtractV64(src_vec, i);
++  }
++  return __builtin_bit_cast(V, qwords);
++}
++
++// Writes as much of `val` as `like`, an operand, holds.
++template <typename D, typename S, typename V>
++ALWAYS_INLINE static Memory *WriteVector(Memory *memory, State &state, D dst,
++                                         S like, V val) {
++  auto dst_vec = UClearV64(UReadV64(like));
++  auto qwords = __builtin_bit_cast(U64x2, val);
++  _Pragma("unroll") for (size_t i = 0; i < NumVectorElems(dst_vec); i++) {
++    dst_vec = UInsertV64(dst_vec, i, qwords[i]);
++  }
++  UWriteV64(dst, dst_vec);
++  return memory;
++}
++
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PUNPCKHBW, D dst, S1 src1, S2 src2) {
+   auto src1_vec = UReadV8(src1);
+@@ -696,40 +738,24 @@ namespace {
+ 
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PAVGB, D dst, S1 src1, S2 src2) {
+-  auto lhs_vec = UReadV8(src1);
+-  auto rhs_vec = UReadV8(src2);
+-  auto dst_vec = UClearV8(UReadV8(dst));
++  auto lhs = __builtin_convertvector(ReadVector<U8x16>(memory, src1), U16x16);
++  auto rhs = __builtin_convertvector(ReadVector<U8x16>(memory, src2), U16x16);
+ 
+-  // Compute the AVG; The sum can spill to 9th bits
+-  auto vec_count = NumVectorElems(lhs_vec);
+-  _Pragma("unroll") for (size_t i = 0; i < vec_count; i++) {
+-    auto v1 = UExtractV8(lhs_vec, i);
+-    auto v2 = UExtractV8(rhs_vec, i);
+-    auto sum_elem = UAdd(ZExt(v1), ZExt(v2));
+-    auto sum = UAdd(sum_elem, decltype(sum_elem)(1));
+-    dst_vec = UInsertV8(dst_vec, i, UInt8(UShr(sum, decltype(sum)(1))));
+-  }
+-  UWriteV8(dst, dst_vec);
+-  return memory;
++  // The sum can spill to the 9th bit.
++  U16x16 avg = (lhs + rhs + U16x16(1)) >> U16x16(1);
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_convertvector(avg, U8x16));
+ }
+ 
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PAVGW, D dst, S1 src1, S2 src2) {
+-  auto lhs_vec = UReadV16(src1);
+-  auto rhs_vec = UReadV16(src2);
+-  auto dst_vec = UClearV16(UReadV16(dst));
++  auto lhs = __builtin_convertvector(ReadVector<U16x8>(memory, src1), U32x8);
++  auto rhs = __builtin_convertvector(ReadVector<U16x8>(memory, src2), U32x8);
+ 
+-  // Compute the AVG; The sum can spill to 17th bits
+-  auto vec_count = NumVectorElems(lhs_vec);
+-  _Pragma("unroll") for (size_t i = 0; i < vec_count; i++) {
+-    auto v1 = ZExt(UExtractV16(lhs_vec, i));
+-    auto v2 = ZExt(UExtractV16(rhs_vec, i));
+-    auto sum_elem = UAdd(v1, v2);
+-    auto sum = UAdd(sum_elem, decltype(sum_elem)(1));
+-    dst_vec = UInsertV16(dst_vec, i, Trunc(UShr(sum, decltype(sum)(1))));
+-  }
+-  UWriteV16(dst, dst_vec);
+-  return memory;
++  // The sum can spill to the 17th bit.
++  U32x8 avg = (lhs + rhs + U32x8(1)) >> U32x8(1);
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_convertvector(avg, U16x8));
+ }
+ 
+ }  // namespace
+@@ -935,21 +961,13 @@ namespace {
+ 
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PMADDWD, D dst, S1 src1, S2 src2) {
+-  auto lhs_vec = SReadV16(src1);
+-  auto rhs_vec = SReadV16(src2);
+-  auto dst_vec = SClearV32(SReadV32(dst));
++  auto lhs = __builtin_convertvector(ReadVector<S16x8>(memory, src1), S32x8);
++  auto rhs = __builtin_convertvector(ReadVector<S16x8>(memory, src2), S32x8);
+ 
+-  // Multiply and Add Packed Integers
+-  auto vec_count = NumVectorElems(lhs_vec);
+-  _Pragma("unroll") for (size_t i = 0; i < vec_count; i += 2) {
+-    auto mul1 =
+-        SMul(Int32(SExtractV16(lhs_vec, i)), Int32(SExtractV16(rhs_vec, i)));
+-    auto mul2 = SMul(Int32(SExtractV16(lhs_vec, i + 1)),
+-                     Int32(SExtractV16(rhs_vec, i + 1)));
+-    dst_vec = SInsertV32(dst_vec, i / 2, SAdd(mul1, mul2));
+-  }
+-  SWriteV32(dst, dst_vec);
+-  return memory;
++  // The sum of two products wraps, when all four words are 0x8000.
++  auto products = __builtin_convertvector(lhs * rhs, U32x8);
++  U32x4 sums = products.even + products.odd;
++  return WriteVector(memory, state, dst, src1, sums);
+ }
+ 
+ }  // namespace
+@@ -963,30 +981,18 @@ namespace {
+ 
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PMADDUBSW, D dst, S1 src1, S2 src2) {
+-  auto lhs_vec = UReadV8(src1);
+-  auto rhs_vec = SReadV8(src2);
+-  auto dst_vec = SClearV16(SReadV16(dst));
++  auto lhs = ReadVector<U8x16>(memory, src1);
++  auto rhs = ReadVector<S8x16>(memory, src2);
+ 
+-  // Multiply and Add Packed Signed and Unsigned Bytes
+-  auto vec_count = NumVectorElems(lhs_vec);
+-  _Pragma("unroll") for (size_t i = 0; i < vec_count; i += 2) {
+-    auto mul1 =
+-        SMul(Int16(UExtractV8(lhs_vec, i)), Int16(SExtractV8(rhs_vec, i)));
+-    auto mul2 = SMul(Int16(UExtractV8(lhs_vec, i + 1)),
+-                     Int16(SExtractV8(rhs_vec, i + 1)));
+-    auto add_elem = SAdd(mul2, mul1);
+-    auto or_elem = SOr(mul2, mul1);
+-    auto and_elem = SAnd(mul2, mul1);
+-    auto tmp =
+-        Select(SCmpLt(SAnd(add_elem, SNot(or_elem)), decltype(add_elem)(0)),
+-               decltype(add_elem)(0x7FFF), add_elem);
+-    auto value =
+-        Select(SCmpLt(SAnd(SNot(add_elem), and_elem), decltype(add_elem)(0)),
+-               decltype(add_elem)(0x8000), tmp);
+-    dst_vec = SInsertV16(dst_vec, i / 2, value);
+-  }
+-  SWriteV16(dst, dst_vec);
+-  return memory;
++  // Widened after the split, not before, so that LLVM for x86 sees PMADDUBSW.
++  S32x8 sums = __builtin_convertvector(lhs.even, S32x8) *
++                   __builtin_convertvector(rhs.even, S32x8) +
++               __builtin_convertvector(lhs.odd, S32x8) *
++                   __builtin_convertvector(rhs.odd, S32x8);
++  sums = __builtin_elementwise_min(sums, S32x8(0x7fff));
++  sums = __builtin_elementwise_max(sums, S32x8(-0x8000));
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_convertvector(sums, S16x8));
+ }
+ 
+ }  // namespace
+@@ -1745,21 +1751,32 @@ namespace {
+ 
+ template <typename D, typename S1, typename S2>
+ DEF_SEM(PSHUFB, D dst, S1 src1, S2 src2) {
+-  auto src1_vec = UReadV8(src1);
+-  auto src2_vec = UReadV8(src2);
+-  auto dst_vec = UClearV8(UReadV8(dst));
+-
+-  auto vec_count = NumVectorElems(src1_vec);
+-  uint8_t mask = static_cast<uint8_t>(vec_count - 1u);
+-  _Pragma("unroll") for (size_t i = 0; i < vec_count; i++) {
+-    uint8_t v1 = UExtractV8(src2_vec, i);
+-    uint8_t index = UAnd(v1, mask);
+-    uint8_t v2 = UExtractV8(src1_vec, index);
+-    uint8_t value = Select(SignFlag(v1), 0_u8, v2);
+-    dst_vec = UInsertV8(dst_vec, i, value);
+-  }
+-  UWriteV8(dst, dst_vec);
+-  return memory;
++  auto table = ReadVector<U8x16>(memory, src1);
++  auto control = ReadVector<U8x16>(memory, src2);
++  const auto max_index = static_cast<uint8_t>(sizeof(UReadV64(src1)) - 1u);
++
++  // LLVM sees a table lookup where an element is chosen by one taken from
++  // another vector in the same block. In a loop where only the table changes, it
++  // would take the indices out ahead of the loop, and look up one byte at a time.
++  // So make them depend on the table: nothing is left of its bits less itself.
++  U8x16 nothing = __builtin_elementwise_sub_sat(U8x16(table & control), table);
++
++  // A control byte with its top bit set gives a zero, so its index can be any.
++  // To LLVM for AArch64, a vector's minimum hides less than its lowest bits do
++  // that this is a table lookup.
++  U8x16 indices = (control | nothing) &
++                  U8x16(static_cast<uint8_t>(0x80u | max_index));
++  indices = __builtin_elementwise_min(indices, U8x16(max_index));
++  U8x16 res;
++  _Pragma("unroll") for (size_t i = 0; i < 16; i++) {
++    res[i] = table[indices[i]];
++  }
++
++  // 0xff where the top bit is set. A comparison here would hide it too.
++  auto top_bits = __builtin_bit_cast(U64x2, control) & 0x8080808080808080ULL;
++  U64x2 zeros = (top_bits - (top_bits >> 7ULL)) | top_bits;
++  return WriteVector(memory, state, dst, src1,
++                     __builtin_bit_cast(U64x2, res) & ~zeros);
+ }
+ 
+ template <typename D, typename S1>

@@ -120,10 +120,10 @@ under "Conformance deviations", because fleet refuses an entry there that no che
 Compare two stages with shipyard's `build-equivalence.sh`: Linux Mint's and 10.9's hold the same bytes in
 every file. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
 there. By default they test the Mac slice on every host; `linux-x86_64` is an argument. The release
-workflow (`.github/workflows/release.yml`) holds its Linux run to the 11 skips `tests/expected-skips-linux`
-lists, then installs the package it built on Mac OS X 10.9 and runs 7 of those tests against it there:
-`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-avx2-to-core2`, `test-consumer`,
-`test-relocated` and `test-x86-suite`. The other 4, `test-darwin-slices`, `test-deps`, `test-sleigh` and
+workflow (`.github/workflows/release.yml`) holds its Linux run to the 12 skips `tests/expected-skips-linux`
+lists, then installs the package it built on Mac OS X 10.9 and runs 8 of those tests against it there:
+`smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-lifted-code`, `test-avx2-to-core2`,
+`test-consumer`, `test-relocated` and `test-x86-suite`. The other 4, `test-darwin-slices`, `test-deps`, `test-sleigh` and
 `test-remill-build`, build from source, and no release runs their last steps, which run what they built: those
 run only when someone runs the suite on an x86_64 Mac.
 
@@ -140,6 +140,11 @@ tested nothing, and a missing test each fail the run.
 or a number out of range to an integer gives, and AArch64 gives another integer than x86. So the programs
 make each such conversion in the lifted tests do what AArch64's does (`patches/remill/0025-*`), and a
 semantics that relies on x86's fails on x86 too.
+
+`tests/test-lifted-code.sh` checks what lifted instructions compile to: that PSHUFB, PAVGB, PAVGW, PMADDWD and
+PMADDUBSW, whose semantics compute on whole vectors (`patches/remill/0026-*`), become vector instructions, not
+code that takes one element at a time. It checks AArch64 code too where clang22 can make it, which the Mac's
+cannot, so no release does.
 
 **CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
 `amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac

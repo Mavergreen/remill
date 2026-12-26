@@ -1,0 +1,1 @@
+Lifted pshufb, pavgb, pavgw, pmaddwd and pmaddubsw are faster: 5 to 11 times in the loops we measured.

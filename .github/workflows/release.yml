@@ -237,6 +237,7 @@ jobs:
             sh tests/smoke-mavericks.sh "$VER"
             sh tests/test-llvm-versions-agree.sh
             sh tests/test-gaps.sh
+            sh tests/test-lifted-code.sh
             sh tests/test-avx2-to-core2.sh
             sh tests/test-consumer.sh
             sh tests/test-relocated.sh
