@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Set CF in SAR when the count is the width or more
+
+Intel's manual leaves CF undefined for such a count in SHL and SHR, but
+not in SAR, which shifts out copies of the sign. remill cleared it. On a
+Xeon E5-1650 v2, with every count from 0 to 255 and a negative operand,
+SAR set CF where the lifted code cleared it for the masked counts 8 to 31
+at 8 bits and 16 to 31 at 16 bits; the result was right at every count,
+and so was CF at every other one and at 32 and 64 bits.
+---
+ lib/Arch/X86/Semantics/SHIFT.cpp | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/lib/Arch/X86/Semantics/SHIFT.cpp b/lib/Arch/X86/Semantics/SHIFT.cpp
+index 43a7006..5e452c1 100644
+--- a/lib/Arch/X86/Semantics/SHIFT.cpp
++++ b/lib/Arch/X86/Semantics/SHIFT.cpp
+@@ -93,7 +93,8 @@ DEF_SEM(SAR, D dst, S1 src1, S2 src2) {
+ 
+   } else {
+     new_of = BUndefined();
+-    new_cf = BUndefined();
++    // Defined, unlike in SHL and SHR: every bit shifted out is the sign.
++    new_cf = SignFlag(val);
+     if (SignFlag(val)) {
+       new_val = Maximize(uval);
+     } else {

@@ -1,0 +1,1 @@
+Lifted sar cleared the carry flag when an 8-bit or 16-bit operand was shifted by its width or more, and now sets it as the processor does.
