@@ -1,0 +1,1 @@
+Lifted rol and ror left the carry flag alone when an 8-bit or 16-bit operand went a whole number of turns, and now set it.

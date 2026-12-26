@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Fri, 25 Dec 2026 20:12:39 -0500
+Subject: [PATCH] Set CF in ROL and ROR when the count is a multiple of
+ the width
+
+A rotate whose masked count is not 0 sets CF from its result: to the
+lowest bit in ROL, and to the highest in ROR. The code reduced the count
+modulo the operand's width first, and left CF alone when that gave 0: for
+counts of 8, 16 and 24 with an 8-bit operand, and 16 with a 16-bit one,
+after masking with 0x1f. On a Xeon E5-1650 v2, with every count from 0 to
+255 as an immediate and in CL, the result and CF were right at every
+other count, and at 32 and 64 bits, where the masked count never reaches
+the width.
+
+RCL and RCR were right at every count and width. They rotate through CF,
+so a count of 9 or 17 restores it.
+---
+ lib/Arch/X86/Semantics/ROTATE.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/lib/Arch/X86/Semantics/ROTATE.cpp b/lib/Arch/X86/Semantics/ROTATE.cpp
+index bfcee5d..4da89b5 100644
+--- a/lib/Arch/X86/Semantics/ROTATE.cpp
++++ b/lib/Arch/X86/Semantics/ROTATE.cpp
+@@ -42,6 +42,10 @@ DEF_SEM(ROL, D dst, S1 src1, S2 src2) {
+     }
+   } else {
+     WriteZExt(dst, val);
++    // A whole number of turns leaves the value alone but not CF.
++    if (masked_count) {
++      Write(FLAG_CF, UCmpEq(UAnd(val, one), one));
++    }
+   }
+   return memory;
+ }
+@@ -70,6 +74,10 @@ DEF_SEM(ROR, D dst, S1 src1, S2 src2) {
+ 
+   } else {
+     WriteZExt(dst, val);
++    // A whole number of turns leaves the value alone but not CF.
++    if (masked_count) {
++      Write(FLAG_CF, SignFlag(val));
++    }
+   }
+   return memory;
+ }
