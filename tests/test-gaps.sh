@@ -10,6 +10,7 @@
 #            names the iform and the address, and writes no IR;
 #          - remill-lift lifts `ud2; ud2`, which decodes and whose semantics trap, to a call of
 #            __remill_error;
+#          - CPUID and RDTSC lift to calls of __remill_sync_hyper_call and link against a stub;
 #          - ROUNDSD (tests/fixtures/roundsd.c, all four rounding-mode immediates) and PMINUW
 #            (tests/fixtures/pminuw.c, 128-bit operands), and each with its source in memory
 #            (roundsd-mem.c, pminuw-mem.c), lift, lower with clang22 for Core 2 to code
@@ -69,6 +70,14 @@ gap_insns() {
   "$OBJDUMP" -d --no-show-raw-insn "$@" | awk -F'\t' 'NF >= 2 && $1 ~ /^ *[0-9a-f]+:/ {
       if ($2 ~ /^v?(roundsd|pminuw)( |$)/) print
     }'
+}
+
+hyper_call() {
+  "$LIFT" --arch amd64 --os "$los" --bytes "$2" --ir_out "$W/$1.ll" > "$W/$1.log" 2>&1 \
+    || { cat "$W/$1.log" >&2; fail "cannot lift $1"; }
+  grep -q 'call .*@__remill_sync_hyper_call(' "$W/$1.ll" || fail "$1 lost its sync hyper-call"
+  # shellcheck disable=SC2086
+  "$CC" $TARGET $ldflags -Wno-override-module "$W/$1.ll" "$F/hyper-call.c" -o "$W/$1" || fail "$1 IR did not link"
 }
 
 undecodable() {
@@ -172,6 +181,8 @@ failed=
 ( undecodable ) || failed="$failed undecodable"
 ( unsupported ) || failed="$failed unsupported"
 ( ud2 ) || failed="$failed ud2"
+( hyper_call cpuid 0fa2c3 ) || failed="$failed cpuid"
+( hyper_call rdtsc 0f31c3 ) || failed="$failed rdtsc"
 for g in "roundsd round_sd_all GAP_ROUNDSD" "roundsd-mem round_sd_all_mem GAP_ROUNDSD" \
   "pminuw min_epu16 GAP_PMINUW" "pminuw-mem min_epu16_mem GAP_PMINUW"; do
   # shellcheck disable=SC2086
@@ -191,11 +202,11 @@ roundsd[[:space:]]+\\\$0x3, $from" ;;
 done
 [ -z "$failed" ] || fail "these checks failed:$failed"
 if [ "$arch" = arm64 ]; then
-  echo "PASS: test-gaps arm64 (06 and VROUNDSD refused, ud2 trapped, ROUNDSD and PMINUW, of registers and memory, lifted and lowered to core2)"
+  echo "PASS: test-gaps arm64 (06 and VROUNDSD refused, ud2 trapped, CPUID and RDTSC linked, ROUNDSD and PMINUW, of registers and memory, lifted and lowered to core2)"
   exit 0
 fi
 if [ "$runs" != yes ]; then
   echo "SKIP: lifted and lowered the gap fixtures, but this CPU cannot run their native SSE4.1 code"
   exit 77
 fi
-echo "PASS: test-gaps (06 and VROUNDSD refused, ud2 trapped, ROUNDSD and PMINUW, of registers and memory, lifted and lowered to core2)"
+echo "PASS: test-gaps (06 and VROUNDSD refused, ud2 trapped, CPUID and RDTSC linked, ROUNDSD and PMINUW, of registers and memory, lifted and lowered to core2)"

@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sun, 27 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Keep the hyper-call name alive across function deletion
+
+getName() returns a view into the function we erase. Own the string
+until the replacement function has taken its name. On .7 on Mavericks,
+remill-lift --arch amd64 --bytes 0fa2c3 --ir_out cpuid.ll emitted
+"\05\00remill_sync_hyper_call" and clang -c cpuid.ll rejected the NUL.
+---
+diff --git a/bin/lift/Lift.cpp b/bin/lift/Lift.cpp
+--- a/bin/lift/Lift.cpp
++++ b/bin/lift/Lift.cpp
+@@ -441,9 +441,9 @@
+   // TODO: this should probably be removed
+   auto hyperCall = module->getFunction("__remill_sync_hyper_call");
+   if (hyperCall != nullptr) {
+-    auto name = hyperCall->getName();
++    auto name = hyperCall->getName().str();
+     auto ty = hyperCall->getFunctionType();
+-    auto newFn = module->getOrInsertFunction(name.str() + "_", ty);
++    auto newFn = module->getOrInsertFunction(name + "_", ty);
+     hyperCall->replaceAllUsesWith(newFn.getCallee());
+     hyperCall->eraseFromParent();
+     newFn.getCallee()->setName(name);

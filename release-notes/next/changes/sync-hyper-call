@@ -1,0 +1,1 @@
+Remill now lifts cpuid and rdtsc into code that compiles and links against the runtime.
