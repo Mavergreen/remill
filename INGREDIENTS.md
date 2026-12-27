@@ -144,7 +144,16 @@ pinned 10.9 SDK:
   has CMake cross-compile through shipyard's `MavericksToolchain.cmake`;
 - `build/build-sleigh.sh` first builds sleigh's spec compiler for the host, from the same sources, with clang22
   and the static libc++ that shipyard's `fetch_host_libcxx.sh` builds, to compile the specs.
-  `SLEIGH_EXECUTABLE` names one to use instead;
+  `SLEIGH_EXECUTABLE` names one to use instead, whose specs may differ: how the compiler rounds a double
+  decides ties between a spec's decision trees. A fused multiply-add rounds otherwise, and compilers emit one
+  where the CPU they compile for has it, so this one is built with `-ffp-contract=off`. Measured with clang22 on
+  x86_64 Linux: the six specs that ship are the same bytes (`sha1sum`) with and without that flag. With
+  `-march=x86-64-v3` and not the flag, `AARCH64.sla`, `ARM8_le.sla`, `x86.sla` and `x86-64.sla` differ, and with
+  both none does. The runner's g++ made the spec compiler of releases to 6.0.1-mavericks.5, whose four are the fused
+  ones (`x86.sla`'s SHA-1 begins `ae89f0e8` there, `76997f5e` now); g++ 15.2 with `-march=x86-64-v3` gives the same.
+  Both sets decode alike: 1.5 million random inputs each of x86, x86-64 and AArch64 gave the same assembly and
+  p-code, and so did ARM and Thumb in 102 of 120 runs. The program that compared them crashed in the other 18, as it
+  does comparing either set with itself;
 - clang22's own clang links the semantics, on every host (`patches/remill/0014-*`). llvm22's `llvm-link` is
   a Mac program, and clang22 22.1.8-mavericks.51's Linux archive has none;
 - `build/build-deps.sh` tells mbuild the target's OS and CPU, which it otherwise takes from the host.

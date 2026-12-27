@@ -63,6 +63,9 @@ if [ "$arch" = linux-x86_64 ]; then
 else
   . "$ROOT/build/darwin-env.sh"
 fi
+# spec: INGREDIENTS.md "Building the Mac slice on Linux" -- the spec compiler's choices hang on how a double is
+#       rounded, so whatever CPU it is compiled for, it must round alike.
+CXXFLAGS="$CXXFLAGS -ffp-contract=off" # map_paths exports it
 . "$ROOT/build/path-maps.sh"
 map_paths "$SRC" "$B" "$PREFIX" ${libcxx_dir:+"$libcxx_dir"}
 
