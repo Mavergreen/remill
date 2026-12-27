@@ -141,6 +141,12 @@ def integers():
         test(op, INTS, f'mov rax, ARG1_64 ; {op}')
     test('lea', INTS, 'lea rax, [ARG1_64 + 4*ARG2_64 - 0x123]')
     test('lea32', INTS, 'lea eax, [ARG1_64 + 8*ARG2_64 + 0x7123]')
+    # Compare succeeds for the first memory value and fails for the second.
+    # Nonzero upper halves distinguish a preserved register from a 32-bit write.
+    for tag, lock in (('', ''), ('lock_', 'lock ')):
+        test(f'{tag}cmpxchg8b', ['0x4444444422222222, 0', '0x8888888877777777, 0'],
+             'push ARG1_64 ; mov rax, 0xaaaaaaaa22222222 ; mov rdx, 0xbbbbbbbb44444444 ; '
+             f'mov ebx, 5 ; mov ecx, 6 ; {lock}cmpxchg8b [rsp]')
     test('cmpxchg16b', INTS, 'push ARG2_64 ; push ARG1_64 ; lea r8, [rsp - 64] ; and r8, -16 ; mov [r8], ARG1_64 ; '
          'mov [r8 + 8], ARG2_64 ; mov rax, ARG1_64 ; mov rdx, ARG2_64 ; mov rbx, 5 ; mov rcx, 6 ; '
          'lock cmpxchg16b [r8]')

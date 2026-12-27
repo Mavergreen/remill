@@ -1,0 +1,1 @@
+Lifted cmpxchg8b now clears the upper halves of rax and rdx when the comparison fails.

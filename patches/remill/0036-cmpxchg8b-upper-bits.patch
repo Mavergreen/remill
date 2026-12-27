@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sun, 27 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Zero-extend EDX and EAX only on CMPXCHG8B failure
+
+Compare both outcomes against native execution in tests/x86-suite.
+Use the address-sized destinations so the same writes also work for
+32-bit x86.
+---
+diff --git a/lib/Arch/X86/Semantics/SEMAPHORE.cpp b/lib/Arch/X86/Semantics/SEMAPHORE.cpp
+--- a/lib/Arch/X86/Semantics/SEMAPHORE.cpp
++++ b/lib/Arch/X86/Semantics/SEMAPHORE.cpp
+@@ -47,6 +47,8 @@
+   auto swap_flag = UCmpXchg(dst, check_val, desired_val);
+   Write(FLAG_ZF, swap_flag);
+-  Write(REG_EDX, Trunc(UShr(check_val, 32)));
+-  Write(REG_EAX, Trunc(check_val));
++  if (!swap_flag) {
++    WriteZExt(REG_XDX, Trunc(UShr(check_val, 32)));
++    WriteZExt(REG_XAX, Trunc(check_val));
++  }
+   return memory;
+ }
