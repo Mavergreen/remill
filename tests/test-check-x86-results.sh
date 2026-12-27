@@ -5,8 +5,8 @@
 #          say, whether or not the CPU ran an instruction it does not report, and refuses one with a
 #          failure or a fault they do not name, an expected failure that passed or is gone, a pass that
 #          tested nothing, an AVX test that ran without AVX, a missing test, or an exit status that its
-#          tests do not explain; that warn-untested.sh warns of what a CPU left untested; and that the first can read tests/x86-suite/expected and expected-linux, each of whose
-#          failures has a reason.
+#          tests do not explain; that warn-untested.sh warns of what a CPU left untested; and that the checker reads the expectations for
+#          each platform, including the omitted tests and NaN sign counts for arm64.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -81,8 +81,17 @@ warns "::warning::The x86 suite did not check every instruction, for this CPU la
 " 'check-results: amd64: tested nothing for want of: BMI2 (8 tests)' 'check-results: amd64_avx: tested nothing for want of: AVX2 (90 tests), FMA (12)'
 warns "::warning::The x86 suite did not check every instruction, for this CPU lacks some. amd64: BMI2 (8 tests). amd64_avx: AVX (every test).
 " 'check-results: amd64: tested nothing for want of: BMI2 (8 tests)' 'SKIP: this CPU has no AVX, so the AVX tests did not run; the others passed'
+# platform: Mac OS X 10.9's sed, in a UTF-8 locale, stops at a byte that is not UTF-8: "RE error: illegal byte sequence".
+bad="$(printf 'a\377b')"
+LC_ALL=en_US.UTF-8
+export LC_ALL
+warns "::warning::The x86 suite did not check every instruction, for this CPU lacks some. amd64: BMI2 (8 tests).
+" "$bad" 'check-results: amd64: tested nothing for want of: BMI2 (8 tests)'
+unset LC_ALL
 warns "" 'check-results: amd64: 3999 tests passed, 0 failed as expected, 0 tested nothing for want of a CPU feature' 'PASS: test-x86-suite linux-x86_64'
 
+refused '/ADD_2/s/compared=128/compared=1/' '' "ADD_2 did not account for all runs"
+grep -q '0 tests passed' "$T/out" || fail "an incomplete comparison was counted as a pass"
 refused '/ADD_2/s/failed=0/failed=1/' '' "ADD_2 failed"
 refused '/ADD_2/s/lifted_sigill=0/lifted_sigill=1/' '' "ADD_2 failed: an illegal instruction in its lifted code"
 refused '/DIV_2/s/failed=1/failed=0/' '' "DIV_2 passed, and was expected to fail"
@@ -126,11 +135,31 @@ refused '' '/^tests/d' "do not say how many tests there are"
 refused '' 's/ divides by zero//' "cannot read this line of the expected results: fails * DIV_2"
 refused d '' "0 tests ran, not 7"
 
-cat "$ROOT/tests/x86-suite/expected" "$ROOT/tests/x86-suite/expected-linux" > "$T/both"
+nan='/ADD_2/s/bytes=/nan_signs=4 bytes=/'
+sed "$nan" "$T/good" > "$T/run"
+{ cat "$T/expected"; echo 'nan-signs * ADD_2 4'; } > "$T/list"
+passes "1 tests differed only in NaN signs"
+refused "$nan" '' "ADD_2 had 4 NaN sign differences"
+refused '' '$a\
+nan-signs * ADD_2 4
+' "ADD_2 had 0 NaN sign differences"
+refused "$nan; /ADD_2/s/failed=0/failed=1/" '$a\
+nan-signs * ADD_2 4
+' "ADD_2 failed"
+absent='/ADD_2/s/compared=128/compared=0 absent=1/'
+sed "$absent" "$T/good" > "$T/run"
+{ cat "$T/expected"; echo 'absent * ADD_2'; } > "$T/list"
+passes "1 tests had no lifted code for this target"
+refused "$absent" '' "ADD_2 has no lifted code"
+refused '' '$a\
+absent * ADD_2
+' "ADD_2 has lifted code"
+
+cat "$ROOT/tests/x86-suite/expected" "$ROOT/tests/x86-suite/expected-linux" "$ROOT/tests/x86-suite/expected-arm64" > "$T/both"
 while read -r kind a rest; do
   case "$kind" in
     ''|'#'*) ;;
-    tests|needs|asks|faults) ;;
+    tests|needs|asks|faults|absent|nan-signs) ;;
     fails) [ "$rest" != "${rest#* }" ] || fail "tests/x86-suite/expected gives no reason for: $rest" ;;
     *) fail "tests/x86-suite/expected: cannot read '$kind $a $rest'" ;;
   esac

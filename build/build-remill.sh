@@ -73,7 +73,7 @@ map_paths "$SRC" "$B" "$DEPS" "$(cd "$LLVM_PREFIX" && pwd)" ${libcxx_dir:+"$libc
 # spec: patches/remill/0015-version-without-git.patch -- given its version, remill does not ask git.
 version="$(sed -n 's/^REF=//p' "$ROOT/components/remill/version")"
 [ -n "$version" ] || die "components/remill/version has no REF"
-"$CMAKE" -S "$SRC/remill" -B "$B" \
+"$CMAKE" -S "$SRC/remill" -B "$B" ${cmake_arch:+"$cmake_arch"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$STAGE" \
   -DCMAKE_INSTALL_LIBDIR=lib \

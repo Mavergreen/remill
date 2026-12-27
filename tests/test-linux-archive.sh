@@ -87,4 +87,7 @@ for t in test-llvm-versions-agree test-gaps test-lifted-code test-atomics test-a
     *) fail "$t.sh exited $rc" ;;
   esac
 done
+if [ -n "${X86_FOR_ARM64:-}" ]; then
+  sh "$ROOT/tests/x86-suite/check-ir.sh" record "$X86_FOR_ARM64"
+fi
 echo "PASS: test-linux-archive ($(wc -c < "$A" | tr -d ' ') byte archive)"

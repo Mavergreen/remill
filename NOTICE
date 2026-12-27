@@ -1,8 +1,8 @@
 Remill for Mavericks
 https://github.com/Mavergreen/remill
 
-This product is remill, built for Mac OS X 10.9 and for x86_64 Linux with the
-changes in this repository's patches/ directory. Remill is Copyright Trail of
+This product is remill, built for Intel Macs (10.9), Apple Silicon Macs (11.0)
+and x86_64 Linux with the changes in this repository's patches/ directory. Remill is Copyright Trail of
 Bits, Inc. and is distributed under the Apache License 2.0, as are those changes
 (see LICENSE).
 
@@ -18,7 +18,7 @@ with its name:
   ghidra    Ghidra's decompiler library and processor specifications, Apache
             License 2.0, changed as patches/ghidra/ shows; see also its NOTICE
   recaulk   Recaulk, https://github.com/Mavergreen/recaulk, ISC. In the Mac's
-            remill-lift alone: clang22 links parts of it there, to supply or fix
+            remill-lift alone, in the Intel slice: clang22 links parts of it to supply or fix
             system functions
 
 The Mac's standalone archive also includes these, each with its licence beside

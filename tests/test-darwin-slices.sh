@@ -1,24 +1,29 @@
 #!/bin/sh
 # platform: host-agnostic
 #   usage: sh tests/test-darwin-slices.sh [x86_64|arm64]
-#          Default: x86_64. Checks that build/fetch-llvm22.sh refuses an archive its release's
-#          SHA256SUMS does not vouch for and keeps one arch of what it accepts, and that it and
-#          build/build.sh refuse arm64 at once.
-#          Then builds the darwin slice with build/build.sh, from nothing, into
+#          Checks that build/fetch-llvm22.sh refuses an archive its release's SHA256SUMS does not vouch
+#          for and keeps one arch of what it accepts, and that build/build.sh stops at once for what it
+#          cannot do.
+#          Then builds that slice, by default x86_64, with build/build.sh, from nothing, into
 #          $MAVERICKS_BUILD_ROOT/remill-darwin-<arch>/remill, and checks what it installs: the
 #          llvm22 pin, the arch's minos and SDK, one C++ runtime (build/check-images.sh), rpaths that
 #          resolve with llvm22 and libcxx22 beside remill, and that remill-lift lifts.
 #          On a Mac that build can run no git and none of the Command Line Tools (lib/no-clt.sh): 10.9
-#          has neither. REMILL_STAGE names a stage build.sh has already made, a release's, to check
-#          instead of building one. The other tests take the stage this leaves, or the one REMILL_STAGE
-#          names. On any host but an x86_64 Mac, x86_64 is built and checked, then exits 77: nothing
-#          there denies the build those tools, and nothing runs what it made. arm64 exits 77
-#          everywhere, until remill takes an arm64 llvm22. JOBS (default 2) bounds the build's parallelism.
+#          has neither. REMILL_STAGE names a stage already made, to check instead of building one: a
+#          release's, with both slices, unless an arch is given. The other tests take the stage this leaves,
+#          or the one REMILL_STAGE names. On any host but a Mac that runs one of the slices, the slice is
+#          built and checked, then exits 77: nothing there denies the build those tools, and nothing runs
+#          what it made. Mac OS X 10.9 cannot build arm64, and exits 77 for it unless REMILL_STAGE names one.
+#          JOBS (default 2) bounds the build's parallelism.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 arch="${1:-x86_64}"
 case "$arch" in x86_64|arm64) ;; *) echo "usage: test-darwin-slices.sh [x86_64|arm64]" >&2; exit 2 ;; esac
+archs=$arch fetch=$arch
+if [ -n "${REMILL_STAGE:-}" ] && [ "$#" -eq 0 ]; then archs="x86_64 arm64" fetch=universal; fi
+mavericks=no
+[ "$(uname -s)/$(uname -r | cut -d. -f1)" != Darwin/13 ] || mavericks=yes
 
 tmp="${TMPDIR:-/tmp}"
 MAVERICKS_BUILD_ROOT="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}"
@@ -28,14 +33,12 @@ export MAVERICKS_BUILD_ROOT MAVERICKS_SOURCE_CACHE JOBS
 T="$(mktemp -d "${tmp%/}/remill-darwin-slices.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 
-for s in "fetch-llvm22.sh --arch arm64" "build.sh --arch arm64 $T/refused/stage"; do
+if [ "$mavericks" = yes ]; then
   rc=0
-  # shellcheck disable=SC2086
-  MAVERICKS_BUILD_ROOT="$T/refused" sh "$ROOT/build/"$s > "$T/out" 2>&1 || rc=$?
-  [ "$rc" -eq 1 ] || { cat "$T/out" >&2; fail "$s exited $rc, not 1"; }
-  grep -q "remill takes no arm64 llvm22" "$T/out" || { cat "$T/out" >&2; fail "$s does not say remill takes no arm64 llvm22"; }
-  [ ! -e "$T/refused" ] || fail "$s started work before refusing"
-done
+  MAVERICKS_BUILD_ROOT="$T/refused" sh "$ROOT/build/build.sh" --arch arm64 "$T/refused/stage" > "$T/out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q "cannot build arm64" "$T/out" && [ ! -e "$T/refused" ] \
+    || { cat "$T/out" >&2; fail "build.sh does not refuse arm64 at once on Mac OS X 10.9"; }
+fi
 rc=0
 sh "$ROOT/build/build.sh" --arch sparc "$T/refused/stage" > /dev/null 2>&1 || rc=$?
 [ "$rc" -eq 2 ] || fail "an unknown arch exited $rc, not 2"
@@ -63,8 +66,8 @@ zeros=0000000000000000000000000000000000000000000000000000000000000000
 vouch "$zeros  $a" "could not fetch and verify"
 vouch "$zeros  llvm22-$v.pkg" "no verified digest for $a"
 
-if [ "$arch" = arm64 ]; then
-  echo "SKIP: remill takes no arm64 llvm22 yet"; exit 77
+if [ "$arch$mavericks" = arm64yes ] && [ -z "${REMILL_STAGE:-}" ]; then
+  echo "SKIP: Mac OS X 10.9 cannot build arm64"; exit 77
 fi
 if [ -n "${REMILL_STAGE:-}" ]; then
   S=$REMILL_STAGE made="$REMILL_STAGE, built before"
@@ -88,28 +91,31 @@ cmp "$ROOT/components/llvm22/version" "$S/share/remill/llvm22.pin" || fail "shar
 
 . "$ROOT/build/msc.sh"
 CL="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
-MAVERICKS_ALLOW_ARCHS="$arch" OTOOL="$CL/bin/llvm-otool" LIPO="$CL/bin/llvm-lipo" NM="$CL/bin/llvm-nm" \
+MAVERICKS_ALLOW_ARCHS="$archs" OTOOL="$CL/bin/llvm-otool" LIPO="$CL/bin/llvm-lipo" NM="$CL/bin/llvm-nm" \
   STRINGS="$CL/bin/llvm-strings" sh "$SHIPYARD/assert_binary_compatible.sh" "$S/bin/remill-lift" \
-  || fail "remill-lift does not carry the $arch minos and SDK, or is not 10.9 compatible"
+  || fail "remill-lift is not $archs with the pinned minos and SDK, or is not 10.9 compatible"
 sh "$ROOT/build/check-images.sh" "$S" || fail "the image gate refused the stage"
 "$CL/bin/llvm-otool" -L "$S/bin/remill-lift" | grep -q '@rpath/libLLVM.dylib ' || fail "remill-lift does not link libLLVM.dylib"
 ! find "$S" -type f -exec sh -c 'for f; do case "$(od -An -tx1 -N4 "$f" | tr -d " ")" in 7f454c46) echo "$f" ;; esac; done' sh {} + \
   | grep . >&2 || fail "the stage holds ELF files"
-L="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22"
+L="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$fetch")" || fail "no llvm22"
 # spec: build/package.sh -- the archive bundles llvm22's three dylibs as they are.
 for f in "$S"/lib/*.a "$L/lib/libLLVMCore.a" "$L/lib/libLLVM.dylib" "$L/deps/libcxx22/lib/libc++.1.dylib" \
   "$L/deps/libcxx22/lib/libc++abi.1.dylib"; do
-  "$CL/bin/llvm-lipo" -info "$f" > "$T/archs" 2>&1 && [ "$(sed -n 's/.*: //p' "$T/archs" | tr -d ' \n')" = "$arch" ] \
-    || { cat "$T/archs" >&2; fail "${f##*/} is not for $arch alone"; }
+  "$CL/bin/llvm-lipo" -info "$f" > "$T/archs" 2>&1 && [ "$(sed -n 's/.*: //p' "$T/archs" | tr -s ' \n' ' ' | sed 's/ $//')" = "$archs" ] \
+    || { cat "$T/archs" >&2; fail "${f##*/} is not for $archs exactly"; }
 done
 ! LC_ALL=C grep -rlaF -e "$MAVERICKS_BUILD_ROOT" -e "$HOME/" "$S" >&2 || fail "those shipped files name the build host's directories"
 # spec: build/stage-deps.sh -- each host's CMake would put its own number here.
 [ "$(cat "$S"/lib/cmake/*/*.cmake | grep -c '^cmake_policy(VERSION [0-9.]*\.\.\.4\.3)$')" -eq 6 ] \
   && ! grep -r '^cmake_policy(VERSION ' "$S/lib/cmake" | grep -v '\.\.\.4\.3)$' >&2 \
   || fail "the six exported CMake configs do not all have the policy bound 4.3"
-if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ]; then
-  echo "SKIP: checked ($made), but only an x86_64 Mac runs it, and only a Mac here builds without git"; exit 77
-fi
+cpu=x86_64
+[ "$(sysctl -n hw.optional.arm64 2> /dev/null)" != 1 ] || cpu=arm64
+case "$(uname -s) $archs " in
+  Darwin*" $cpu "*) ;;
+  *) echo "SKIP: checked ($made), but this host does not run $archs, and only a Mac here builds without git"; exit 77 ;;
+esac
 
 . "$ROOT/tests/lib/sibling-products.sh"
 sibling_products "$S" "$L"
@@ -118,8 +124,8 @@ DYLD_PRINT_LIBRARIES=1 "$S/bin/remill-lift" --arch aarch64 --bytes 1f2003d5 --ir
   > "$T/lift" 2>&1 || { cat "$T/lift" >&2; fail "remill-lift does not lift an aarch64 NOP"; }
 [ -s "$T/nop.ll" ] || fail "remill-lift wrote no IR"
 for l in libLLVM.dylib libc++.1.dylib; do
-  n="$(grep '^dyld: loaded: ' "$T/lift" | grep -v '/usr/lib/' | grep -c "/$l\$")" || :
+  n="$(grep -E '^dyld: loaded: |^dyld\[[0-9]+\]: ' "$T/lift" | grep -v '/usr/lib/' | grep -c "/$l\$")" || :
   [ "$n" -eq 1 ] || { cat "$T/lift" >&2; fail "the process loaded $n copies of $l outside /usr/lib, not 1"; }
 done
 
-echo "PASS: test-darwin-slices $arch ($made)"
+echo "PASS: test-darwin-slices $archs ($made)"

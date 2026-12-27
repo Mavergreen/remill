@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: sh tests/test-x86-suite.sh [x86_64|linux-x86_64]
+#   usage: sh tests/test-x86-suite.sh [x86_64|linux-x86_64|arm64]
 #          Runs x86 machine code natively and as remill lifts it, and compares all of the state each
 #          leaves: remill's own tests/X86 and what tests/x86-suite/gen-tests.py adds, about 4500 tests.
 #          Holds the results to tests/x86-suite/expected, which names each test that fails, and each
@@ -12,6 +12,12 @@
 #          stage was built from). The AVX tests run only on a CPU with AVX and when the directory has
 #          them. LLVM_PREFIX and LIBCXX22_PREFIX are as in test-consumer.sh. CLANG22 names a clang22
 #          clang++ (default /usr/local/mavergreen/clang22/bin/clang++).
+#          An arm64 Mac cannot run the native half, so linux-x86_64 prepares its run: X86_FOR_ARM64 names
+#          a new directory, in which it leaves what the CPU did for four of the 128 flag settings per input
+#          (ARCH.runs.gz), the CPU's features, the same lifted tests compiled for arm64 (lifted-ARCH.dylib) and the
+#          digests of the semantics they were lifted with. arm64 runs those with the programs that
+#          build-x86-tests.sh --arm64 makes, all in X86_TESTS, and holds them to `expected` and
+#          `expected-arm64`. x87 and inline x86 assembly are not in them: LLVM compiles neither for arm64.
 #          Exits 77 on a host that does not run the arch or has no SSE4.1, and with no stage; and, once the other
 #          tests pass, on a CPU without AVX, unless X86_TESTS_AVX=no says not to run the AVX ones.
 set -eu
@@ -19,9 +25,11 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
-[ "$arch" != arm64 ] || { echo "usage: test-x86-suite.sh [x86_64|linux-x86_64]" >&2; exit 2; }
 [ "$runs" = yes ] || { echo "SKIP: $cannot"; exit 77; }
-if [ "$os" = Darwin ]; then
+if [ "$arch" = arm64 ]; then
+  [ -f "${X86_TESTS:-}/features" ] || { echo "SKIP: X86_TESTS names no directory with an x86 CPU's results"; exit 77; }
+  features=" $(cat "$X86_TESTS/features") "
+elif [ "$os" = Darwin ]; then
   features="$(sysctl -n machdep.cpu.features machdep.cpu.leaf7_features machdep.cpu.extfeatures 2> /dev/null | tr '\n' ' ')"
 else
   # platform: Linux's names for the CPUID bits, turned into the Mac's, which tests/x86-suite/expected uses.
@@ -35,8 +43,8 @@ fi
 case " $features " in *" SSE4.1 "*) ;; *) echo "SKIP: this CPU has no SSE4.1, which many of the tests need"; exit 77 ;; esac
 tmp="${TMPDIR:-/tmp}"
 MB="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}"
-if [ "$arch" = x86_64 ]; then
-  made="$MB/remill-darwin-x86_64/remill" by="test-darwin-slices.sh" src="$MB/remill-x86_64/src" linux=
+if [ "$arch" != linux-x86_64 ]; then
+  made="$MB/remill-darwin-$arch/remill" by="test-darwin-slices.sh" src="$MB/remill-$arch/src" linux=
   sha256() { shasum -a 256 "$@"; }
 else
   made="$MB/remill-build-$arch/stage" by="test-remill-build.sh $arch" src="$MB/remill-$arch/src" linux=--linux
@@ -48,10 +56,10 @@ S="$(cd "$S" && pwd)"
 LLVM_PREFIX="${LLVM_PREFIX:-$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")}" || fail "no llvm22"
 export LLVM_PREFIX
 llvm22="$LLVM_PREFIX" libcxx22="$LLVM_PREFIX/deps/libcxx22"
-[ "$arch" = x86_64 ] || llvm22="$(cd "$LLVM_PREFIX/.." && pwd)" libcxx22="$LLVM_PREFIX/../../libcxx22"
+[ "$arch" != linux-x86_64 ] || llvm22="$(cd "$LLVM_PREFIX/.." && pwd)" libcxx22="$LLVM_PREFIX/../../libcxx22"
 libcxx22="$(cd "${LIBCXX22_PREFIX:-$libcxx22}" && pwd)" || fail "no libcxx22"
 C22="$(dirname "${CLANG22:-/usr/local/mavergreen/clang22/bin/clang++}")"
-[ -x "$C22/clang" ] || fail "no $C22/clang"
+[ "$arch" = arm64 ] || [ -x "$C22/clang" ] || fail "no $C22/clang"
 
 T="$(mktemp -d "${tmp%/}/remill-x86-suite.XXXXXX")"
 T="$(cd "$T" && pwd -P)"
@@ -65,6 +73,15 @@ fi
 X86_TESTS="$(cd "$X86_TESTS" && pwd)"
 (cd "$S" && sha256 -c "$X86_TESTS/remill.sha256") > "$T/out" 2>&1 \
   || { cat "$T/out" >&2; fail "$X86_TESTS was built from another remill than $S"; }
+if [ "$arch" = arm64 ]; then
+  (cd "$S" && sha256 -c "$X86_TESTS/semantics.sha256") > "$T/out" 2>&1 \
+    || { cat "$T/out" >&2; fail "the tests in $X86_TESTS were lifted with other semantics than $S has"; }
+fi
+if [ -n "${X86_FOR_ARM64:-}" ]; then
+  [ "$arch" = linux-x86_64 ] || fail "only linux-x86_64 prepares the arm64 run, not $arch"
+  mkdir "$X86_FOR_ARM64" || fail "X86_FOR_ARM64=$X86_FOR_ARM64 cannot be made anew"
+  X86_FOR_ARM64="$(cd "$X86_FOR_ARM64" && pwd)"
+fi
 
 # spec: build/build-x86-tests.sh -- the programs' rpaths name deps/ beside them.
 mkdir -p "$T/run/deps"
@@ -72,17 +89,24 @@ ln -s "$llvm22" "$T/run/deps/llvm22"
 ln -s "$libcxx22" "$T/run/deps/libcxx22"
 
 expected="$ROOT/tests/x86-suite/expected" pinned=
-if [ "$os" = Linux ]; then
+if [ "$arch" != x86_64 ]; then
   expected="$T/expected"
   { grep -v '^tests ' "$ROOT/tests/x86-suite/expected"; cat "$ROOT/tests/x86-suite/expected-linux"; } > "$expected"
-  # platform: the CPUID test, which a Mac's suite has not, reads the APIC id, and that changes when the
-  #           thread moves to another CPU.
-  pinned="taskset -c $(sed -n 's/^Cpus_allowed_list:[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status)"
+  [ "$arch" != arm64 ] || cat "$ROOT/tests/x86-suite/expected-arm64" >> "$expected"
 fi
-suite() {  # ARCH
-  a=$1
-  cp "$X86_TESTS/lift-$a-tests" "$X86_TESTS/run-$a-tests" "$T/run/"
-  chmod +x "$T/run/lift-$a-tests" "$T/run/run-$a-tests" # an uploaded artifact keeps no modes
+# platform: the CPUID test, which a Mac's suite has not, reads the APIC id, and that changes when the
+#           thread moves to another CPU.
+[ "$os" != Linux ] || pinned="taskset -c $(sed -n 's/^Cpus_allowed_list:[[:space:]]*\([0-9]*\).*/\1/p' /proc/self/status)"
+
+compiled() {  # sets insert and option for the $a tests, lifted and compiled by the host that ran them natively
+  lifted="$X86_TESTS/lifted-$a.dylib" insert="DYLD_INSERT_LIBRARIES=$X86_TESTS/lifted-$a.dylib"
+  gzip -dc "$X86_TESTS/$a.runs.gz" > "$T/$a.runs" || fail "no record of the $a tests in $X86_TESTS"
+  option="--replay=$T/$a.runs"
+}
+
+lift_and_compile() {  # sets the same, for the $a tests lifted here
+  cp "$X86_TESTS/lift-$a-tests" "$T/run/"
+  chmod +x "$T/run/lift-$a-tests"
   "$T/run/lift-$a-tests" --arch "$a" --sem_dir "$S/share/remill/22/semantics" --bc_out "$T/$a.bc" > "$T/out" 2>&1 \
     || { tail -40 "$T/out" >&2; fail "the $a tests did not lift"; }
   # spec: tests/X86/CMakeLists.txt in remill's source -- -O0, so that a semantics' own operations run,
@@ -106,10 +130,36 @@ suite() {  # ARCH
     "$C22/clang" --no-default-config --target=x86_64-unknown-linux-gnu -shared -fuse-ld=lld --ld-path="$C22/ld.lld" \
       -rtlib=libgcc "$T/$a.o" -lm -o "$lifted"
   fi || fail "the lifted $a tests did not link"
+  option=
+  [ -z "${X86_FOR_ARM64:-}" ] || option="--record=$T/$a.runs"
+}
+
+for_arm64() {  # leaves what an arm64 Mac needs for the $a tests in X86_FOR_ARM64
+  "$T/run/lift-$a-tests" --arch "$a" --for_arch aarch64 --sem_dir "$S/share/remill/22/semantics" --bc_out "$T/$a.arm64.bc" \
+    > "$T/out" 2>&1 || { tail -40 "$T/out" >&2; fail "the $a tests did not lift for arm64"; }
+  (
+    die() { fail "$*"; }
+    arch=arm64
+    . "$ROOT/build/darwin-env.sh"
+    # shellcheck disable=SC2086
+    "$CC" $CFLAGS -Wno-override-module -O0 -c "$T/$a.arm64.bc" -o "$T/$a.arm64.o" \
+      && "$CC" $LDFLAGS -dynamiclib -undefined dynamic_lookup "$T/$a.arm64.o" -o "$X86_FOR_ARM64/lifted-$a.dylib"
+  ) || fail "the lifted $a tests did not compile for arm64"
+  gzip -c "$T/$a.runs" > "$X86_FOR_ARM64/$a.runs.gz"
+  # shellcheck disable=SC2086 # one word per feature
+  echo $features > "$X86_FOR_ARM64/features"
+  (cd "$S" && sha256 share/remill/*/semantics/amd64*.bc) > "$X86_FOR_ARM64/semantics.sha256"
+}
+
+suite() {  # ARCH
+  a=$1
+  cp "$X86_TESTS/run-$a-tests" "$T/run/"
+  chmod +x "$T/run/run-$a-tests" # an uploaded artifact keeps no modes
+  if [ "$arch" = arm64 ]; then compiled; else lift_and_compile; fi
   rc=0
   # platform: run-ARCH-tests looks each lifted test up by name in the whole process.
   # shellcheck disable=SC2086
-  $pinned env GLOG_logtostderr=1 "$insert" "$T/run/run-$a-tests" > "$T/$a.out" 2>&1 || rc=$?
+  $pinned env GLOG_logtostderr=1 "$insert" "$T/run/run-$a-tests" ${option:+"$option"} > "$T/$a.out" 2>&1 || rc=$?
   # platform: GoogleTest exits 1 when any test failed, as those tests/x86-suite/expected names do.
   case "$rc" in
     0|1) printf '\nEXIT %s\n' "$rc" >> "$T/$a.out" ;;
@@ -124,6 +174,7 @@ suite() {  # ARCH
     fail "the $a tests"
   }
   cat "$T/found"
+  [ -z "${X86_FOR_ARM64:-}" ] || for_arm64
 }
 
 suite amd64

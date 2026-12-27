@@ -1,6 +1,6 @@
 #!/bin/sh
-# platform: macOS-only -- it runs the x86_64 Mac artifacts
-#   usage: sh tests/test-relocated.sh
+# platform: macOS-only -- it runs the Mac artifacts
+#   usage: sh tests/test-relocated.sh [x86_64|arm64]
 #          Proves that both artifacts test-pkg.sh leaves, or those in REMILL_DIST, need nothing of the
 #          machine that built them. Unpacks the archive, and the pkg's payload with llvm22 and libcxx22
 #          beside it as installed, at new paths. Then, in each:
@@ -12,16 +12,17 @@
 #          exists in a $MAVERICKS_BUILD_ROOT/remill-* tree, so none can find one and then fall back
 #          quietly. A search for a file no tree has goes unseen there; the first check covers those
 #          paths. The trees themselves are not touched. Exits 77 with no artifacts, or on any host but
-#          an x86_64 Mac.
+#          a Mac whose own CPU is the arch's, by default x86_64.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ]; then
-  echo "SKIP: only an x86_64 Mac runs these artifacts"; exit 77
-fi
+. "$ROOT/tests/lib/arch.sh"
+test_arch "$@"
+[ "$arch" != linux-x86_64 ] || { echo "usage: test-relocated.sh [x86_64|arm64]" >&2; exit 2; }
+[ "$runs" = yes ] || { echo "SKIP: $cannot"; exit 77; }
 . "$ROOT/tests/lib/dist.sh"
 remill_dist
-LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch x86_64)" || fail "no llvm22"
+LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22"
 LLVM_PREFIX="$(cd "$LLVM_PREFIX" && pwd -P)"
 MB="$(cd "$MB" && pwd -P)"
 
@@ -73,7 +74,8 @@ lift() {  # LAYOUT PROGRAM ARCH BYTES OPCODE
   [ "$rc" -ne 137 ] || { cat "$T/out/log" >&2; fail "$2 was killed lifting $3: it looked in a build tree"; }
   [ "$rc" -eq 0 ] || { cat "$T/out/log" >&2; fail "$2 does not lift $3"; }
   grep -q '^define ' "$T/out/ir" && grep -q "$5" "$T/out/ir" || { cat "$T/out/ir" >&2; fail "$2 lifts $3 to no '$5'"; }
-  sed -n 's/^dyld: loaded: //p; s/.*] Using p*spec at: //p' "$T/out/log" | grep -vxF "$2" > "$T/out/opened"
+  # platform: a macOS after 10.9 prints "dyld[<pid>]: <<UUID>> <path>" for a library. UNVERIFIED which first did.
+  sed -n 's/^dyld: loaded: //p; s/^dyld\[[0-9]*\]: <[-0-9A-F]*> //p; s/.*] Using p*spec at: //p' "$T/out/log" | grep -vxF "$2" > "$T/out/opened"
   # platform: a system extension can load its libraries from /usr/share into this process: with
   #           AquaTransport installed, `DYLD_PRINT_LIBRARIES=1 remill-lift ...` printed "dyld: loaded:
   #           /usr/share/aquatransport/aquatransport.dylib".
@@ -96,7 +98,7 @@ done
 
 for l in "$A" "$P"; do
   deny env REMILL_STAGE="$l" LLVM_PREFIX="$T/pkg/llvm22" LIBCXX22_PREFIX="$T/pkg/libcxx22" \
-    sh "$ROOT/tests/test-consumer.sh" \
+    sh "$ROOT/tests/test-consumer.sh" "$arch" \
     || fail "a program cannot use the remill in $l"
 done
 echo "PASS: test-relocated"

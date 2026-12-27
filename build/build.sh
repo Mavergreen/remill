@@ -5,7 +5,8 @@
 #          /usr/local/mavergreen/remill: fetches the sources and llvm22, builds XED, gflags, glog and
 #          sleigh, then remill against that llvm22, and records llvm22's release in
 #          share/remill/llvm22.pin. Works in $MAVERICKS_BUILD_ROOT/remill-<arch> and STAGE.build. JOBS
-#          bounds parallelism (default: every CPU). Refuses arm64, as fetch-llvm22.sh does.
+#          bounds parallelism (default: every CPU). A release's Mac stage is x86_64's and arm64's, merged by
+#          merge-slices.sh. Mac OS X 10.9 builds no arm64.
 #          Needs the shipyard, cmake, ninja and clang22 products and, on Mac OS X 10.9, python-315. On
 #          Linux it needs shipyard, whose scripts fetch clang22 and the SDK, and the host's own cmake,
 #          ninja, python3, and cc and c++, for the C library's and libgcc's files that clang22 links
@@ -19,6 +20,7 @@ die() { echo "build: $*" >&2; exit 1; }
 arch=$2
 case "$arch" in x86_64|arm64|linux-x86_64) ;; *) usage ;; esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ "$arch $(uname -s)/$(uname -r | cut -d. -f1)" != "arm64 Darwin/13" ] || die "Mac OS X 10.9 cannot build arm64: clang22 there compiles none"
 umask 022 # what ships is not writable by whichever group the builder's umask trusts
 sh "$ROOT/build/check-host.sh" || exit 1
 # platform: shipyard-cmake on Linux with ninja and no make stops with 'CMake was unable to find a

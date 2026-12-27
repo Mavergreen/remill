@@ -36,7 +36,7 @@ map_paths "$SRC" "$B" "$PREFIX" ${libcxx_dir:+"$libcxx_dir"}
 
 cmake_dep() {  # NAME [-D...]
   name=$1; shift
-  "$CMAKE" -S "$SRC/$name" -B "$B/$name" \
+  "$CMAKE" -S "$SRC/$name" -B "$B/$name" ${cmake_arch:+"$cmake_arch"} \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX="$PREFIX" \
     -DCMAKE_INSTALL_LIBDIR=lib \

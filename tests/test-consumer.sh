@@ -1,6 +1,6 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: sh tests/test-consumer.sh [x86_64|linux-x86_64]
+#   usage: sh tests/test-consumer.sh [x86_64|arm64|linux-x86_64]
 #          Uses the remill prefix REMILL_STAGE names (a build.sh stage, or remill as installed or
 #          unpacked) as another CMake project would, finding everything but llvm22 through its config
 #          alone. Small programs that link remill from find_package(remill), directly and through a
@@ -14,19 +14,18 @@
 #          LIBCXX22_PREFIX the libcxx22 (default: the one that llvm22 bundles or, for linux-x86_64, the one
 #          beside it).
 #          REMILL_STAGE defaults to the stage test-darwin-slices.sh leaves for x86_64, the default, and
-#          test-remill-build.sh for linux-x86_64. With none there, or on a host that does not run the
+#          arm64, and test-remill-build.sh for linux-x86_64. With none there, or on a host that does not run the
 #          arch, it exits 77.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
-[ "$arch" != arm64 ] || { echo "usage: test-consumer.sh [x86_64|linux-x86_64]" >&2; exit 2; }
 [ "$runs" = yes ] || { echo "SKIP: $cannot"; exit 77; }
 tmp="${TMPDIR:-/tmp}"
 MB="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}"
 case "$arch" in
-  x86_64) made="$MB/remill-darwin-x86_64/remill" by="test-darwin-slices.sh" ;;
+  x86_64|arm64) made="$MB/remill-darwin-$arch/remill" by="test-darwin-slices.sh $arch" ;;
   *) made="$MB/remill-build-$arch/stage" by="test-remill-build.sh $arch" ;;
 esac
 S="${REMILL_STAGE:-$made}"
@@ -111,7 +110,7 @@ int lift(const char *share) {
 EOC
 configure() {  # BUILD REMILL_PREFIX LLVM_DIR ARGS...
   b=$1 p=$2 l=$3; shift 3
-  "$CMAKE" -S "$T/src" -B "$b" -DCMAKE_BUILD_TYPE=Release -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF \
+  "$CMAKE" -S "$T/src" -B "$b" ${cmake_arch:+"$cmake_arch"} -DCMAKE_BUILD_TYPE=Release -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF \
     -DCMAKE_AR="$AR" -DCMAKE_RANLIB="$RANLIB" -Dremill_DIR="$p/lib/cmake/remill" -DLLVM_DIR="$l" "$@" > "$T/out" 2>&1
 }
 says() { tr -s ' \n' '  ' < "$T/out" | grep -qF "$1" || { cat "$T/out" >&2; fail "the config does not say '$1'"; }; }

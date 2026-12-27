@@ -1,12 +1,13 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: sh build/build-x86-tests.sh [--linux] SRC STAGE OUT [ARCH...]
+#   usage: sh build/build-x86-tests.sh [--linux|--arm64] SRC STAGE OUT [ARCH...]
 #          Builds the programs tests/test-x86-suite.sh runs: remill's own tests/X86, plus the tests
 #          tests/x86-suite/gen-tests.py writes, for each ARCH (amd64, amd64_avx; default: both). SRC is
 #          the fetch-upstreams.sh tree STAGE was built from: an x86_64 one or, with --linux, a
-#          linux-x86_64 one, and the programs run where STAGE does. GoogleTest, pinned in
-#          components/googletest, is fetched into OUT.build, and only these programs hold it. OUT gets
-#          lift-ARCH-tests, linked with STAGE's own libraries, run-ARCH-tests, and remill.sha256, the
+#          linux-x86_64 one, and the programs run where STAGE does. --arm64 builds from STAGE's arm64 slice, for an
+#          arm64 Mac, and only run-ARCH-tests, which there compares with a recording of what an x86 CPU did.
+#          GoogleTest, pinned in components/googletest, is fetched into OUT.build, and only these programs hold it.
+#          OUT gets lift-ARCH-tests, linked with STAGE's own libraries, run-ARCH-tests, and remill.sha256, the
 #          digests of those libraries and of STAGE's x86 semantics, by which a test tells whether the
 #          remill in front of it is the one these programs were built from.
 #          Replaces OUT and OUT.build. LLVM_PREFIX is build-remill.sh's; JOBS bounds parallelism
@@ -14,10 +15,13 @@
 #          A test must run to be lifted, so for a Mac a Linux host stops here: the Mac that runs the suite
 #          lifts it, with the semantics installed there, and compiles what it lifted.
 set -eu
-usage() { echo "usage: build-x86-tests.sh [--linux] SRC STAGE OUT [ARCH...]" >&2; exit 2; }
+usage() { echo "usage: build-x86-tests.sh [--linux|--arm64] SRC STAGE OUT [ARCH...]" >&2; exit 2; }
 die() { echo "build-x86-tests: $*" >&2; exit 1; }
 arch=x86_64
-[ "${1:-}" != --linux ] || { arch=linux-x86_64; shift; }
+case "${1:-}" in
+  --linux) arch=linux-x86_64; shift ;;
+  --arm64) arch=arm64; shift ;;
+esac
 [ "$#" -ge 3 ] || usage
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 [ -d "$1/remill/tests/X86" ] || die "$1 is not a fetch-upstreams.sh tree"
@@ -34,7 +38,8 @@ shift 3
 [ "$#" -gt 0 ] || set -- amd64 amd64_avx
 programs=
 for a in "$@"; do
-  case "$a" in amd64|amd64_avx) programs="$programs lift-$a-tests run-$a-tests" ;; *) usage ;; esac
+  case "$a" in amd64|amd64_avx) programs="$programs run-$a-tests" ;; *) usage ;; esac
+  [ "$arch" = arm64 ] || programs="$programs lift-$a-tests"
 done
 
 if [ "$arch" = linux-x86_64 ]; then
@@ -54,7 +59,7 @@ pin() { sed -n "s/^$1=//p" "$ROOT/components/googletest/version"; }
 sh "$SHIPYARD/fetch_pinned_source.sh" "$(pin REPO)" "$(pin DIGEST)" "$(pin SHA256)" "$B/googletest"
 "$PYTHON3" "$ROOT/tests/x86-suite/gen-tests.py" > "$B/extra-tests.S"
 
-"$CMAKE" -S "$ROOT/tests/x86-suite" -B "$B/cmake" -DCMAKE_BUILD_TYPE=Release \
+"$CMAKE" -S "$ROOT/tests/x86-suite" -B "$B/cmake" ${cmake_arch:+"$cmake_arch"} -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF \
   -DCMAKE_AR="$(command -v "$AR")" -DCMAKE_RANLIB="$(command -v "$RANLIB")" \
   -Dremill_DIR="$STAGE/lib/cmake/remill" -DLLVM_DIR="$LLVM_PREFIX/lib/cmake/llvm" \

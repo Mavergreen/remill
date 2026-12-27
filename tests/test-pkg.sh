@@ -61,9 +61,11 @@ sort "$T/diff" | diff "$T/want" - >&2 || fail "the pkg and the archive differ in
 . "$ROOT/tests/lib/clang22-readers.sh"
 # spec: packaging/licenses/recaulk/LICENSE -- its notice goes with every copy, and clang22 links Recaulk
 #       into any image that needs it.
+"$NM" -arch arm64 "$a/bin/remill-lift-22" > "$T/nm" || fail "cannot read the Apple Silicon slice"
+! grep -q ' ___recaulk_' "$T/nm" || fail "the arm64 slice holds Recaulk, contrary to NOTICE"
 with=0
 for f in bin/remill-lift-22 deps/llvm22/lib/libLLVM.dylib deps/libcxx22/lib/libc++.1.dylib deps/libcxx22/lib/libc++abi.1.dylib; do
-  "$NM" "$a/$f" > "$T/nm" || fail "llvm-nm cannot read $f"
+  "$NM" -arch all "$a/$f" > "$T/nm" || fail "llvm-nm cannot read $f"
   grep -q ' ___recaulk_' "$T/nm" || continue
   with=$((with + 1))
   case "$f" in

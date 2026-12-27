@@ -15,8 +15,9 @@
 #            (roundsd-mem.c, pminuw-mem.c), lift, lower with clang22 for Core 2 to code
 #            with neither instruction, and on an x86_64 CPU with SSE4.1 run, through
 #            tests/fixtures/verify-gap.c, equal to the fixtures' native code over 500+ inputs each.
-#          On any other CPU it exits 77 after lowering. On a host that cannot run the arch it
-#          exits 77 first. CLANG22 names a clang22 clang++ (default
+#          An arm64 CPU runs neither the fixtures nor code for Core 2, so for arm64 it stops after lowering:
+#          tests/test-x86-suite.sh runs what those instructions lift to there. On an x86_64 CPU with no SSE4.1 it exits
+#          77 after lowering, and on a host that cannot run the arch, first. CLANG22 names a clang22 clang++ (default
 #          /usr/local/mavergreen/clang22/bin/clang++); its clang and llvm-objdump are used.
 #          The linux-x86_64 (ELF) variant runs: on a Linux Mint 27 x86_64 host, `sh tests/test-gaps.sh
 #          linux-x86_64` printed both comparisons ("roundsd: 559 inputs, 4 rounding modes each, all
@@ -189,6 +190,10 @@ roundsd[[:space:]]+\\\$0x3, $from" ;;
   ( gap "$1" "$2" "$3" "$want" ) || failed="$failed $1"
 done
 [ -z "$failed" ] || fail "these checks failed:$failed"
+if [ "$arch" = arm64 ]; then
+  echo "PASS: test-gaps arm64 (06 and VROUNDSD refused, ud2 trapped, ROUNDSD and PMINUW, of registers and memory, lifted and lowered to core2)"
+  exit 0
+fi
 if [ "$runs" != yes ]; then
   echo "SKIP: lifted and lowered the gap fixtures, but this CPU cannot run their native SSE4.1 code"
   exit 77

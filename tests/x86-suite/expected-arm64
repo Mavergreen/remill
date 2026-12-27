@@ -1,0 +1,83 @@
+# Replay uses the Linux x86_64 recording, so read this after expected and expected-linux.
+# qemu-aarch64 run-ARCH --replay ARCH.runs reported compared=0 for 269 tests in each suite.
+# These are the tests with x86 inline assembly (including tests that call CPUID) ...
+absent * ANDNr*
+absent * BEXTR*
+absent * BZHI*
+absent * CPUID_2
+absent * CRC32*
+absent * LARr32r32_1
+absent * LZCNT*
+absent * PDEPr*
+absent * PEXTr*
+absent * POPCNT*
+absent * RDTSC*
+absent * SHLX*
+absent * TZCNT*
+absent * VERRr16_1
+absent * XGETBV*
+
+# ... or x86_fp80 arithmetic. FNOP, FFREE, FWAIT, FNCLEX and FNINIT still run.
+absent * F2XM1_1
+absent * FA*
+absent * FB*
+absent * FC*
+absent * FD*
+absent * FFREEP_1
+absent * FI*
+absent * FL*
+absent * FM*
+absent * FP*
+absent * FR*
+absent * FS*
+absent * FT*
+absent * FU*
+absent * FX*
+absent * FY*
+absent * MG_fist*
+absent * MG_fprem*
+
+# qemu-aarch64 run-ARCH --replay ARCH.runs --keep_going reported quiet NaNs with the opposite sign on these
+# inputs. E.g. MG_addps_x_x_2, +infinity plus -infinity, gave 7fc00000 where x86_64 gave ffc00000.
+# Each count includes four flag settings and every lane. UNVERIFIED on Apple Silicon.
+nan-signs * MG_addps_x_[xm]_2 16
+nan-signs * MG_addpd_x_[xm]_2 8
+nan-signs * MG_subps_x_[xm]_2 32
+nan-signs * MG_subpd_x_[xm]_2 16
+nan-signs * MG_mulps_x_[xm]_2 32
+nan-signs * MG_mulpd_x_[xm]_2 8
+nan-signs * MG_divps_x_[xm]_2 96
+nan-signs * MG_divpd_x_[xm]_2 48
+nan-signs * MG_addsubps_x_[xm]_2 24
+nan-signs * MG_addsubpd_x_[xm]_2 12
+nan-signs * MG_haddpd_x_[xm]_2 8
+
+nan-signs amd64_avx MG_vaddps_x_[xm]_2 16
+nan-signs amd64_avx MG_vaddpd_x_[xm]_2 8
+nan-signs amd64_avx MG_vsubps_x_[xm]_2 32
+nan-signs amd64_avx MG_vsubpd_x_[xm]_2 16
+nan-signs amd64_avx MG_vmulps_x_[xm]_2 32
+nan-signs amd64_avx MG_vmulpd_x_[xm]_2 8
+nan-signs amd64_avx MG_vdivps_x_[xm]_2 96
+nan-signs amd64_avx MG_vdivpd_x_[xm]_2 48
+nan-signs amd64_avx MG_vaddsubps_x_[xm]_2 24
+nan-signs amd64_avx MG_vaddsubpd_x_[xm]_2 12
+nan-signs amd64_avx MG_vhaddpd_x_[xm]_2 8
+
+nan-signs amd64_avx MG_vaddps_y_[ym]_2 32
+nan-signs amd64_avx MG_vaddpd_y_[ym]_2 16
+nan-signs amd64_avx MG_vsubps_y_[ym]_2 64
+nan-signs amd64_avx MG_vsubpd_y_[ym]_2 32
+nan-signs amd64_avx MG_vmulps_y_[ym]_2 64
+nan-signs amd64_avx MG_vmulpd_y_[ym]_2 16
+nan-signs amd64_avx MG_vdivps_y_[ym]_2 192
+nan-signs amd64_avx MG_vdivpd_y_[ym]_2 96
+nan-signs amd64_avx MG_vaddsubps_y_[ym]_2 48
+nan-signs amd64_avx MG_vaddsubpd_y_[ym]_2 24
+nan-signs amd64_avx MG_vhaddpd_y_[ym]_2 16
+
+nan-signs amd64_avx VFMADD213SDv128v128*_3 4
+nan-signs amd64_avx VFMADD231SDv128v128*_3 4
+nan-signs amd64_avx VFMSUB132SDv128v128*_3 4
+nan-signs amd64_avx VFMSUB213SDv128v128*_3 20
+nan-signs amd64_avx VFMSUB231SDv128v128*_3 16

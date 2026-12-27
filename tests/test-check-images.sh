@@ -2,8 +2,9 @@
 # platform: host-agnostic
 #   usage: sh tests/test-check-images.sh
 #          build/check-images.sh passes a small program linked as remill's images are, and refuses each
-#          way an image can break the one-C++-runtime rule, naming the image and the reason. Its
-#          fixtures are 10.9 images, which it links and reads but never runs.
+#          way an image can break the one-C++-runtime rule, naming the image and the reason, and the
+#          slice when only one of a universal image's does. Its fixtures are 10.9 images, which it links and
+#          reads but never runs.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -76,10 +77,50 @@ cp -R "$T/good" "$T/load"
 "$INSTALL_NAME_TOOL" -change @rpath/libc++.1.dylib "$T/libc++.1.dylib" "$T/load/bin/t"
 refused "$T/load" bin/t "loads $T/libc++.1.dylib"
 
+# platform: the slices of a universal image need another cpusubtype each, and x86_64h is one this can be given: byte
+#           8 of a 64-bit Mach-O header is the subtype's low one, 3 for x86_64 and 8 for x86_64h.
+universal() {  # NAME IMAGE, the good image and this one, in one file
+  mkdir -p "$T/$1/bin"
+  cp "$2" "$T/$1.other"
+  printf '\10' | dd of="$T/$1.other" bs=1 seek=8 conv=notrunc 2> /dev/null
+  "$LIPO" -create "$T/good/bin/t" "$T/$1.other" -output "$T/$1/bin/t" || fail "the universal fixture $1 was not made"
+}
+universal universal "$T/good/bin/t"
+sh "$ROOT/build/check-images.sh" "$T/universal" > "$T/out" 2>&1 || { cat "$T/out" >&2; fail "the gate refused a good universal image"; }
+universal one-private "$T/private/bin/t"
+refused "$T/one-private" "bin/t (x86_64h)" "does not load @rpath/libc++.1.dylib"
+universal one-load "$T/load/bin/t"
+refused "$T/one-load" "bin/t (x86_64h)" "loads $T/libc++.1.dylib"
+
 cp -R "$T/good" "$T/archive"
 mkdir "$T/archive/lib"
 cp "$CL/lib/libc++.a" "$T/archive/lib/libbad.a"
 refused "$T/archive" lib/libbad.a "defines __ZGVZNSt3__116generic_categoryEvE6helper"
+
+# platform: a universal static library begins as a universal image does, with 0xcafebabe.
+universal_archive() {  # NAME SYMBOL, defined by the x86_64h slice alone
+  cp -R "$T/good" "$T/$1"
+  mkdir "$T/$1/lib" "$T/$1.objects"
+  for s in x86_64 x86_64h; do
+    symbol=fine
+    [ "$s" = x86_64 ] || symbol=$2
+    echo "char $symbol = 1;" > "$T/$1.objects/$s.c"
+    # shellcheck disable=SC2086
+    "$CC" $CFLAGS -c "$T/$1.objects/$s.c" -o "$T/$1.objects/$s.o" || fail "the archive fixture $1 did not compile"
+    [ "$s" = x86_64 ] || printf '\10' | dd of="$T/$1.objects/$s.o" bs=1 seek=8 conv=notrunc 2> /dev/null
+    "$CL/bin/llvm-ar" rc "$T/$1.objects/$s.a" "$T/$1.objects/$s.o"
+  done
+  "$LIPO" -create "$T/$1.objects/x86_64.a" "$T/$1.objects/x86_64h.a" -output "$T/$1/lib/libt.a" || fail "the archive fixture $1 was not made"
+}
+universal_archive archives fine
+sh "$ROOT/build/check-images.sh" "$T/archives" > "$T/out" 2>&1 || { cat "$T/out" >&2; fail "the gate refused a good universal static library"; }
+grep -q '1 image(s) and 1 static libraries' "$T/out" || { cat "$T/out" >&2; fail "the gate took a universal static library for an image"; }
+universal_archive archives-private _ZGVZNSt3__116generic_categoryEvE6helper
+refused "$T/archives-private" lib/libt.a "defines __ZGVZNSt3__116generic_categoryEvE6helper"
+
+mkdir "$T/mixed"
+"$LIPO" -create "$T/archives.objects/x86_64.a" "$T/universal.other" -output "$T/mixed/t"
+refused "$T/mixed" t "mixes images and archives"
 
 cp -R "$T/good" "$T/unreadable"
 cp "$T/private/bin/t" "$T/unreadable/bin/locked"
@@ -105,6 +146,8 @@ reader() {  # NAME SED-PROGRAM FIXTURE
   rc=0
   SHIPYARD_SCRIPTS="$T/$1/scripts" sh "$ROOT/build/check-images.sh" "$T/$3" > "$T/out" 2>&1 || rc=$?
 }
+reader missing-slice '/^x86_64h image /d' universal
+[ "$rc" -eq 1 ] && grep -q 'did not report each slice' "$T/out" || { cat "$T/out" >&2; fail "missing slice was accepted"; }
 reader same 's/^//' good
 [ "$rc" -eq 0 ] || { cat "$T/out" >&2; fail "the gate refused a good image through a copied reader"; }
 for d in good private; do

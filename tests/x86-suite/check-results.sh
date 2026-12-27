@@ -26,6 +26,8 @@
 #            asks FEATURE ARCH NAME         the test jumps over the instruction without it; `-` for one that
 #                                           asks for nothing
 #            faults ARCH NAME               the CPU faults on some of its inputs
+#            absent ARCH NAME               replay has no lifted code for this test on this target
+#            nan-signs ARCH NAME COUNT      exactly this many quiet NaNs differ only in sign in replay
 # spec: mavericks-vm's docs/measured.md "What each cpu-isa level proves" -- under KVM a level is what the
 #       guest is told: `none` runs BMI, and `avx` runs AVX2, FMA and BMI. So an instruction whose feature is
 #       not reported may run, and then its test counts like any other. `none` faults on the AVX family.
@@ -45,6 +47,11 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
       if (w[1] == "tests" && n == 3) { if (w[2] == arch) want = w[3] + 0; continue }
       if (w[1] == "fails" && n > 3) { if (w[2] != arch && w[2] != "*") continue; k = "fails"; f = ""; p = w[3] }
       else if (w[1] == "faults" && n == 3) { if (w[2] != arch && w[2] != "*") continue; k = "faults"; f = ""; p = w[3] }
+      else if (w[1] == "absent" && n == 3) { if (w[2] != arch && w[2] != "*") continue; k = "absent"; f = ""; p = w[3] }
+      else if (w[1] == "nan-signs" && n == 4 && w[4] ~ /^[1-9][0-9]*$/) {
+        if (w[2] != arch && w[2] != "*") continue
+        k = "nan-signs"; f = w[4]; p = w[3]
+      }
       else if ((w[1] == "needs" || w[1] == "asks") && n == 4) {
         if (w[3] != arch && w[3] != "*") continue
         k = w[1]; f = w[2]; p = w[4]
@@ -58,12 +65,15 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
     split("", v)
     for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
     t = $2; tests++; fails = 0; lacks = ""; jumps = 0; asked = 0; faults = 0
+    absent = 0; signs = 0; before = bad + 0
     if (t in seen) finding(t " ran twice")
     seen[t] = 1
     for (r = 1; r <= rules; r++) if (t ~ re[r]) {
       used[r] = 1
       if (kind[r] == "fails") { fails = 1; continue }
       if (kind[r] == "faults") { faults = 1; continue }
+      if (kind[r] == "absent") { absent = 1; continue }
+      if (kind[r] == "nan-signs") { signs = feature[r]; continue }
       if (kind[r] == "asks") asked = 1
       if (!has(feature[r])) { lacks = feature[r]; if (kind[r] == "asks") jumps = 1 }
     }
@@ -76,16 +86,25 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
     if (v["failed"] + 0 > 0) gtest_failed = 1
     failed = v["failed"] + 0 > 0 || why != ""
     empty = v["compared"] + 0 == 0
+    if (v["absent"] + 0 != absent) finding(t (absent ? " has lifted code" : " has no lifted code"))
+    if (!absent && !failed && v["runs"] + 0 != v["compared"] + v["native_sigill"])
+      finding(t " did not account for all runs")
+    if (absent && !empty) finding(t " compared results without lifted code")
+    if (empty && lacks != "") signs = 0
+    if (v["nan_signs"] + 0 != signs) finding(t " had " (v["nan_signs"] + 0) " NaN sign differences, expected " signs)
     asks = v["bytes"] ~ /^(..)*0fa2/
     if (asks && !asked) finding(t " asks CPUID, and the expected results do not say what for")
     if (asked && !asks) finding(t " does not ask CPUID, though the expected results say so")
     if (failed && !fails) finding(t " failed" why)
     else if (fails && !failed) finding(t (empty ? " tested nothing" : " passed") ", and was expected to fail")
     else if (failed) known++
+    else if (absent) omitted++
     else if (jumps || lacks != "" && empty) { nothing++; without[lacks]++ }
     else if (lacks ~ /^(AVX1[.]0|AVX2|FMA|F16C)$/ && !has("AVX1.0")) finding(t " tested something, though this CPU lacks " lacks)
     else if (empty) finding(t " tested nothing")
     else if (v["native_sigill"] + 0 > 0) finding(t " tested only some of its inputs")
+    else if (bad + 0 != before) next
+    else if (signs) different++
     else { passed++; if (lacks != "") unreported++ }
   }
   END {
@@ -94,6 +113,8 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
     else if (status != gtest_failed + 0) finding("the program exited with " status ", though " (gtest_failed ? "a" : "no") " test failed")
     if (want >= 0 && tests != want) finding(tests + 0 " tests ran, not " want)
     print "check-results: " arch ": " passed + 0 " tests passed, " known + 0 " failed as expected, " nothing + 0 " tested nothing for want of a CPU feature"
+    if (omitted) print "check-results: " arch ": " omitted " tests had no lifted code for this target"
+    if (different) print "check-results: " arch ": " different " tests differed only in NaN signs"
     for (r = 1; r <= rules; r++) if (feature[r] in without) {
       n = without[feature[r]]
       list = list (list == "" ? "" : ", ") feature[r] " (" n (list != "" ? "" : n == 1 ? " test" : " tests") ")"

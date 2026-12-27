@@ -1,6 +1,11 @@
 # Remill for Mavericks
 
-[Remill](https://github.com/lifting-bits/remill) for Mac OS X 10.9 Mavericks.
+[Remill](https://github.com/lifting-bits/remill) for Intel Macs running Mac OS X 10.9.5 or later,
+Apple Silicon Macs running macOS 11 or later, and x86_64 Linux with glibc 2.34 or later.
+
+The Mac installer requires the llvm22 and libcxx22 packages. The standalone
+`remill-<version>-macos-universal.tar.gz` includes both runtimes. On Linux, install
+the llvm22 and libcxx22 archives alongside Remill as described in [INGREDIENTS.md](INGREDIENTS.md#linux-archive).
 
 ## How to use
 

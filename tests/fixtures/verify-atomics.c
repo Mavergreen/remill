@@ -1,5 +1,6 @@
 /* Runs remill's lift of atomics.c, and atomics.c's own native code, on two threads at once, and checks that what the
-   two leave in memory and in their registers is what one after the other would. Compile with -DLIFTED=<the lifted
+   two leave in memory and in their registers is what one after the other would. On another CPU, which runs no native
+   x86 code, it runs the lift alone. Compile with -DLIFTED=<the lifted
    function's name> -DENTRY=<the address it was lifted at>.
 
    Each round is one instruction on each thread, on the same memory. Chance decides nothing: a thread that reads that
@@ -30,7 +31,6 @@ enum { RAX = 2216, RBX = 2232, RCX = 2248, RDX = 2264, RSI = 2280, RDI = 2296, R
 typedef struct Memory Memory;
 typedef unsigned __int128 uint128_t;
 extern Memory *LIFTED(void *state, uint64_t pc, Memory *mem);
-extern char atomics[] __asm__("atomics");
 
 enum kind { XADD, XADD_PLAIN, CMPXCHG, CMPXCHG8B, CMPXCHG16B, XCHG, ADD, SUB, ADC, SBB, AND, OR, XOR, INC, DEC, NEG, NOT,
             BTS, BTR, BTC };
@@ -134,6 +134,7 @@ static void run_lifted(struct regs *r) {
 }
 
 static void run_native(struct regs *r) {
+#ifdef __x86_64__
   register uint64_t r10 __asm__("r10") = r->r10;
   register uint64_t r11 __asm__("r11") = op + 1;
   /* The red zone, where a compiler may keep what it likes, is below RSP. */
@@ -141,6 +142,10 @@ static void run_native(struct regs *r) {
                    : "+a"(r->rax), "+b"(r->rbx), "+c"(r->rcx), "+d"(r->rdx), "+S"(r->rsi), "+r"(r10), "+r"(r11)
                    : "D"(&shared.memory) : "memory", "cc");
   r->r10 = r10;
+#else
+  (void)r;
+  abort();
+#endif
 }
 
 static uint128_t low_bits(int size) { return size == 128 ? ~(uint128_t)0 : ((uint128_t)1 << size) - 1; }
@@ -269,17 +274,22 @@ static int check(int native0, int native1, int with_regions) {
 
 int main(void) {
   int wrong = 0;
+#ifdef __x86_64__
+  const bool native = true;
+#else
+  const bool native = false;
+#endif
   for (op = 0; op < ALL; op++) {
     bool plain = ops[op].kind == XADD_PLAIN; /* natively, not atomic */
-    if (!plain) wrong += check(1, 1, 0) != 0;
+    if (!plain && native) wrong += check(1, 1, 0) != 0;
     if (op < WHOLE) {
       wrong += check(0, 0, 0) != 0;
-      if (!plain) wrong += check(0, 1, 0) != 0;
+      if (!plain && native) wrong += check(0, 1, 0) != 0;
     }
     wrong += check(0, 0, 1) != 0;
   }
   if (wrong) return 1;
-  printf("%d instructions, %d of them with atomic regions that do nothing, %d rounds of each on two threads", ALL, WHOLE,
-         ROUNDS);
+  printf("%d instructions, %d of them with atomic regions that do nothing, %d rounds of each on two threads%s", ALL, WHOLE,
+         ROUNDS, native ? "" : ", lifted against lifted alone");
   return 0;
 }

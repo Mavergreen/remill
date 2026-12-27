@@ -1,7 +1,7 @@
 # platform: host-agnostic
 #   usage: . tests/lib/arch.sh; test_arch [ARCH]
 #          Sourced by tests that define ROOT and take [x86_64|arm64|linux-x86_64]. ARCH defaults to
-#          x86_64, the Mac slice, on every host: it is what the pkg holds. linux-x86_64 is what the Linux
+#          x86_64, the Intel Mac slice, on every host. linux-x86_64 is what the Linux
 #          archive holds, tested only on request, as test-linux-archive.sh does. Sets arch; os and cpu,
 #          this host's, from the CPU itself on a Mac; runs, `yes` when arch is this host's own, so that
 #          what is built for it runs here; and cannot, why it does not. Exits 2 for an unknown arch, and

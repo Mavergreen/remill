@@ -37,11 +37,21 @@ sh "$ROOT/build/fetch-upstreams.sh" "$W/src" || fail "fetch-upstreams.sh exited 
 . "$ROOT/build/msc.sh"
 CLANG22_INSTALLED="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
 export CLANG22_INSTALLED
-if [ "$arch" = linux-x86_64 ]; then
+if [ "$arch" != x86_64 ]; then
   LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
   export LLVM_PREFIX
+elif [ "$cpu" = arm64 ]; then
+  HOST_LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch arm64)" || fail "no host llvm22"
+  export HOST_LLVM_PREFIX
 elif [ "$os" = Linux ]; then
   sh "$SHIPYARD/fetch_host_libcxx.sh" "$ROOT/components/clang22" "$CLANG22_INSTALLED" > /dev/null || fail "no libc++ for this host"
+fi
+
+if [ "$arch" != linux-x86_64 ]; then
+  sh "$SHIPYARD/fetch_sdk.sh" --arch "$arch" > /dev/null || fail "no $arch SDK"
+  if [ "$os" = Darwin ] && [ "$cpu" != "$arch" ]; then
+    sh "$SHIPYARD/fetch_sdk.sh" --arch "$cpu" > /dev/null || fail "no host SDK"
+  fi
 fi
 
 real="$(command -v shipyard-cmake)" || fail "no shipyard-cmake on PATH"

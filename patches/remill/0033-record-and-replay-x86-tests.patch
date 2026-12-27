@@ -1,0 +1,694 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sun, 27 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Replay the x86 suite against a recording of a native run
+
+Keep the native and lifted comparisons on x86. Record four of the 128
+flag settings for each input and replay on arm64 with the stack addresses
+relocated. Report missing lifted symbols and quiet NaN sign differences
+separately so the caller can check the exact exceptions. Only the test
+programs read these temporary files.
+
+diff --git a/tests/X86/Lift.cpp b/tests/X86/Lift.cpp
+--- a/tests/X86/Lift.cpp
++++ b/tests/X86/Lift.cpp
+@@ -19,6 +19,7 @@
+ #include <llvm/IR/Function.h>
+ #include <llvm/IR/GlobalValue.h>
+ #include <llvm/IR/IRBuilder.h>
++#include <llvm/IR/InlineAsm.h>
+ #include <llvm/IR/InstIterator.h>
+ #include <llvm/IR/Instructions.h>
+ #include <llvm/IR/Intrinsics.h>
+@@ -34,6 +35,7 @@
+ #include <memory>
+ #include <sstream>
+ #include <string>
++#include <unordered_set>
+ #include <vector>
+ 
+ #include "remill/Arch/Arch.h"
+@@ -65,6 +67,10 @@
+ DEFINE_string(sem_dir, "",
+               "Directory containing architecture semantics bitcode to prefer "
+               "when lifting tests.");
++DEFINE_string(for_arch, REMILL_ARCH,
++              "Architecture that will run the lifted code. For one that is not "
++              "x86, a test whose lifted code has x87 numbers or x86 assembly "
++              "is left out: LLVM compiles those for x86 alone.");
+ 
+ namespace {
+ 
+@@ -128,6 +139,57 @@
+   }
+ }
+ 
++static bool IsForX86Alone(const llvm::Function &func) {
++  for (const auto &inst : llvm::instructions(func)) {
++    if (inst.getType()->getScalarType()->isX86_FP80Ty()) {
++      return true;
++    }
++    if (const auto call = llvm::dyn_cast<llvm::CallBase>(&inst)) {
++      const auto code = llvm::dyn_cast<llvm::InlineAsm>(call->getCalledOperand());
++      if (code && !code->getAsmString().empty()) {
++        return true;
++      }
++    }
++    for (const auto &op : inst.operands()) {
++      if (op->getType()->getScalarType()->isX86_FP80Ty()) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++// Empties each function that only x86 can have or that calls one, and returns
++// them.
++static std::unordered_set<llvm::Function *> RemoveX86Code(llvm::Module &module) {
++  std::vector<llvm::Function *> todo;
++  std::unordered_set<llvm::Function *> removed;
++  for (auto &func : module) {
++    if (IsForX86Alone(func)) {
++      todo.push_back(&func);
++    }
++  }
++  while (!todo.empty()) {
++    const auto func = todo.back();
++    todo.pop_back();
++    if (!removed.insert(func).second) {
++      continue;
++    }
++    for (const auto user : func->users()) {
++      if (const auto call = llvm::dyn_cast<llvm::CallBase>(user)) {
++        todo.push_back(call->getFunction());
++      }
++    }
++  }
++  for (const auto func : removed) {
++    func->deleteBody();
++    new llvm::UnreachableInst(
++        module.getContext(),
++        llvm::BasicBlock::Create(module.getContext(), "", func));
++  }
++  return removed;
++}
++
+ }  // namespace
+ 
+ extern "C" int main(int argc, char *argv[]) {
+@@ -187,9 +244,18 @@
+   SaturateConversionsToInt(*module);
+ 
+   DLOG(INFO) << "Serializing bitcode to " << FLAGS_bc_out;
+-  auto host_arch =
+-      remill::Arch::Build(&context, os_name, remill::GetArchName(REMILL_ARCH));
+-  host_arch->PrepareModule(module.get());
++  auto for_arch = remill::Arch::Build(&context, os_name,
++                                      remill::GetArchName(FLAGS_for_arch));
++  if (!for_arch->IsX86() && !for_arch->IsAMD64()) {
++    const auto removed = RemoveX86Code(*module);
++    for (auto test : tests) {
++      const auto trace = manager.GetLiftedTraceDefinition(test->test_begin);
++      if (trace && removed.count(trace)) {
++        trace->setName("");
++      }
++    }
++  }
++  for_arch->PrepareModule(module.get());
+   remill::StoreModuleToFile(module.get(), FLAGS_bc_out);
+ 
+   DLOG(INFO) << "Done.";
+diff --git a/tests/X86/Run.cpp b/tests/X86/Run.cpp
+--- a/tests/X86/Run.cpp
++++ b/tests/X86/Run.cpp
+@@ -29,6 +29,7 @@
+ #include <cstdint>
+ #include <cstdlib>
+ #include <cstring>
++#include <fstream>
+ #include <iostream>
+ #include <limits>
+ #include <map>
+@@ -53,6 +54,20 @@
+             "Run a test's remaining inputs after one fails. Each failure "
+             "prints several kilobytes.");
+ 
++DEFINE_string(record, "",
++              "Write to this file what the CPU did in each run whose flags are "
++              "all clear, all set, or set by turns, for --replay.");
++
++DEFINE_string(replay, "",
++              "Compare the lifted code with what this file, from --record, says "
++              "the CPU did, not with this CPU, which need not be an x86 one.");
++
++#if defined(__x86_64__) || defined(__i386__) || defined(_M_X86)
++#  define X86_HOST 1
++#else
++#  define X86_HOST 0
++#endif
++
+ namespace {
+ 
+ // SIGSTKSZ is no longer constant in glibc 2.34+
+@@ -83,12 +98,21 @@
+ static const auto gStackLimit =
+     reinterpret_cast<uintptr_t>(&(gLiftedStack._redzone2[0]));
+ 
++// Where `gLiftedStack` was in the process that ran the native code. The states
++// it recorded, and so the lifted code, have its addresses.
++static uintptr_t gNativeStackBase = gStackBase;
++
++static uintptr_t HostAddress(addr_t addr) {
++  return static_cast<uintptr_t>(addr) - gNativeStackBase + gStackBase;
++}
++
+ template <typename T>
+-NEVER_INLINE static T &AccessMemory(addr_t addr) {
++NEVER_INLINE static T &AccessMemory(addr_t addr_) {
++  const auto addr = HostAddress(addr_);
+   if (!(addr >= gStackBase && (addr + sizeof(T)) <= gStackLimit)) {
+     EXPECT_TRUE(!"Memory access falls outside the valid range of the stack.");
+   }
+-  return *reinterpret_cast<T *>(static_cast<uintptr_t>(addr));
++  return *reinterpret_cast<T *>(addr);
+ }
+ 
+ // Used to handle exceptions in instructions.
+@@ -100,6 +124,7 @@
+ 
+ // Counts for one test, printed by SemanticsMatchNative: what each run really did. They change no verdict.
+ static struct {
++  unsigned nan_signs;
+   unsigned runs, native_sigill, lifted_sigill, native_fault, lifted_signal, lifted_error, compared;
+ } gCount;
+ 
+@@ -208,7 +233,7 @@
+ 
+ Memory *__remill_compare_exchange_memory_8(Memory *memory, addr_t addr,
+                                            uint8_t &expected, uint8_t desired) {
+-  expected = __sync_val_compare_and_swap(reinterpret_cast<uint8_t *>(addr),
++  expected = __sync_val_compare_and_swap(reinterpret_cast<uint8_t *>(HostAddress(addr)),
+                                          expected, desired);
+   return memory;
+ }
+@@ -216,7 +241,7 @@
+ Memory *__remill_compare_exchange_memory_16(Memory *memory, addr_t addr,
+                                             uint16_t &expected,
+                                             uint16_t desired) {
+-  expected = __sync_val_compare_and_swap(reinterpret_cast<uint16_t *>(addr),
++  expected = __sync_val_compare_and_swap(reinterpret_cast<uint16_t *>(HostAddress(addr)),
+                                          expected, desired);
+   return memory;
+ }
+@@ -224,7 +249,7 @@
+ Memory *__remill_compare_exchange_memory_32(Memory *memory, addr_t addr,
+                                             uint32_t &expected,
+                                             uint32_t desired) {
+-  expected = __sync_val_compare_and_swap(reinterpret_cast<uint32_t *>(addr),
++  expected = __sync_val_compare_and_swap(reinterpret_cast<uint32_t *>(HostAddress(addr)),
+                                          expected, desired);
+   return memory;
+ }
+@@ -232,7 +257,7 @@
+ Memory *__remill_compare_exchange_memory_64(Memory *memory, addr_t addr,
+                                             uint64_t &expected,
+                                             uint64_t desired) {
+-  expected = __sync_val_compare_and_swap(reinterpret_cast<uint64_t *>(addr),
++  expected = __sync_val_compare_and_swap(reinterpret_cast<uint64_t *>(HostAddress(addr)),
+                                          expected, desired);
+   return memory;
+ }
+@@ -241,7 +266,7 @@
+                                              uint128_t &expected,
+                                              uint128_t &desired) {
+ #if !(defined(__x86_64__) || defined(__i386__) || defined(_M_X86))
+-  expected = __sync_val_compare_and_swap(reinterpret_cast<uint128_t *>(addr),
++  expected = __sync_val_compare_and_swap(reinterpret_cast<uint128_t *>(HostAddress(addr)),
+                                          expected, desired);
+ #else
+   bool result;
+@@ -255,13 +280,13 @@
+ 
+   __asm__ __volatile__(
+       "lock; cmpxchg16b %0; setz %1"
+-      : "=m"(*reinterpret_cast<uint128_t *>(addr)), "=q"(result)
+-      : "m"(*reinterpret_cast<uint128_t *>(addr)), "d"(oldval->hi),
++      : "=m"(*reinterpret_cast<uint128_t *>(HostAddress(addr))), "=q"(result)
++      : "m"(*reinterpret_cast<uint128_t *>(HostAddress(addr))), "d"(oldval->hi),
+         "a"(oldval->lo), "c"(newval->hi), "b"(newval->lo)
+       : "memory");
+ 
+   if (!result) {
+-    expected = *reinterpret_cast<uint128_t *>(addr);
++    expected = *reinterpret_cast<uint128_t *>(HostAddress(addr));
+   }
+ #endif
+   return memory;
+@@ -271,7 +296,7 @@
+   Memory *__remill_##intrinsic_name##_##size(Memory *memory, addr_t addr, \
+                                              type_prefix##size##_t &value) { \
+     value = __sync_##intrinsic_name( \
+-        reinterpret_cast<type_prefix##size##_t *>(addr), value); \
++        reinterpret_cast<type_prefix##size##_t *>(HostAddress(addr)), value); \
+     return memory; \
+   }
+ 
+@@ -750,11 +775,177 @@
+ 
+ static std::vector<const test::TestInfo *> gTests;
+ 
++// One run as the CPU did it: the states before and after, and the stack after,
++// as RunWithFlags has them once the native code has run.
++struct Run {
++  std::string desc;
++  uint32_t flags;
++  uint64_t args[3];
++  bool faulted;
++  std::string before;  // What differs from zeros.
++  std::string after;  // What differs from the state before.
++  std::string stack;  // What differs from the random stack.
++};
++
++// A test read from a recording, which has no code to run here.
++struct RecordedTest {
++  std::string name;
++  std::string code;
++  const test::TestInfo *info;
++  std::vector<Run> runs;
++};
++
++static std::map<const test::TestInfo *, RecordedTest> gRecordedTests;
++
++// The file --record names, and the runs of the test that is running.
++static std::ofstream gRecording;
++static std::vector<Run> gRuns;
++
++static const char kRecordingMagic[] = "remill x86 test runs, version 1\n";
++
++static void Put(std::ostream &os, uint64_t val) {
++  os.write(reinterpret_cast<const char *>(&val), sizeof(val));
++}
++
++static void Put(std::ostream &os, const std::string &val) {
++  Put(os, val.size());
++  os.write(val.data(), static_cast<std::streamsize>(val.size()));
++}
++
++static uint64_t GetInt(std::istream &is) {
++  uint64_t val = 0;
++  is.read(reinterpret_cast<char *>(&val), sizeof(val));
++  CHECK(is.good()) << FLAGS_replay << " ends too soon.";
++  return val;
++}
++
++static std::string GetString(std::istream &is) {
++  const auto size = GetInt(is);
++  CHECK_LT(size, 1UL << 24) << FLAGS_replay << " is damaged.";
++  std::string val(size, '\0');
++  is.read(&(val[0]), static_cast<std::streamsize>(size));
++  CHECK(is.good()) << FLAGS_replay << " ends too soon.";
++  return val;
++}
++
++// The bytes of `now` that `then` does not have, each stretch of them after its
++// offset and its length.
++static std::string Difference(const void *now_, const void *then_, size_t size) {
++  const auto now = reinterpret_cast<const char *>(now_);
++  const auto then = reinterpret_cast<const char *>(then_);
++  std::string diff;
++  for (size_t i = 0; i < size;) {
++    if (now[i] == then[i]) {
++      ++i;
++      continue;
++    }
++    const auto begin = i;
++    for (; i < size && now[i] != then[i]; ++i) {
++    }
++    const uint32_t stretch[] = {static_cast<uint32_t>(begin),
++                                static_cast<uint32_t>(i - begin)};
++    diff.append(reinterpret_cast<const char *>(stretch), sizeof(stretch));
++    diff.append(&(now[begin]), i - begin);
++  }
++  return diff;
++}
++
++static void ApplyDifference(void *to, size_t size, const std::string &diff) {
++  for (size_t i = 0; i < diff.size();) {
++    uint32_t stretch[2] = {};
++    CHECK_LE(i + sizeof(stretch), diff.size()) << FLAGS_replay << " is damaged.";
++    memcpy(stretch, &(diff[i]), sizeof(stretch));
++    i += sizeof(stretch);
++    CHECK(stretch[0] + size_t{stretch[1]} <= size &&
++          i + stretch[1] <= diff.size())
++        << FLAGS_replay << " is damaged.";
++    memcpy(reinterpret_cast<char *>(to) + stretch[0], &(diff[i]), stretch[1]);
++    i += stretch[1];
++  }
++}
++
++static void StartRecording(void) {
++  gRecording.open(FLAGS_record, std::ios::binary | std::ios::trunc);
++  CHECK(gRecording.good()) << "Cannot write " << FLAGS_record;
++  Put(gRecording, std::string(kRecordingMagic));
++  Put(gRecording, sizeof(State));
++  Put(gRecording, gNativeStackBase);
++  Put(gRecording, std::string(reinterpret_cast<const char *>(&gRandomStack),
++                              sizeof(gRandomStack)));
++}
++
++static void RecordTest(const test::TestInfo *info) {
++  Put(gRecording, std::string(info->test_name));
++  Put(gRecording, std::string(reinterpret_cast<const char *>(info->test_begin),
++                              info->test_end - info->test_begin));
++  Put(gRecording, info->test_begin);
++  Put(gRecording, info->ignored_flags_mask);
++  Put(gRecording, gRuns.size());
++  for (const auto &run : gRuns) {
++    Put(gRecording, run.desc);
++    Put(gRecording, run.flags);
++    for (auto arg : run.args) {
++      Put(gRecording, arg);
++    }
++    Put(gRecording, run.faulted);
++    Put(gRecording, run.before);
++    Put(gRecording, run.after);
++    Put(gRecording, run.stack);
++  }
++  gRecording.flush();
++  CHECK(gRecording.good()) << "Cannot write " << FLAGS_record;
++}
++
++// Fills `gTests` from the recording.
++static void ReadRecording(void) {
++  std::ifstream is(FLAGS_replay, std::ios::binary);
++  CHECK(is.good()) << "Cannot read " << FLAGS_replay;
++  CHECK_EQ(GetString(is), kRecordingMagic) << "in " << FLAGS_replay;
++  CHECK_EQ(GetInt(is), sizeof(State))
++      << "The program that wrote " << FLAGS_replay << " has another State.";
++  gNativeStackBase = GetInt(is);
++  const auto stack = GetString(is);
++  CHECK_EQ(stack.size(), sizeof(gRandomStack));
++  memcpy(&gRandomStack, stack.data(), sizeof(gRandomStack));
++  while (is.peek() != std::ifstream::traits_type::eof()) {
++    RecordedTest test;
++    test.name = GetString(is);
++    test.code = GetString(is);
++    const auto begin = GetInt(is);
++    const auto ignored_flags_mask = GetInt(is);
++    for (auto n = GetInt(is); n; --n) {
++      Run run;
++      run.desc = GetString(is);
++      run.flags = static_cast<uint32_t>(GetInt(is));
++      for (auto &arg : run.args) {
++        arg = GetInt(is);
++      }
++      run.faulted = !!GetInt(is);
++      run.before = GetString(is);
++      run.after = GetString(is);
++      run.stack = GetString(is);
++      test.runs.push_back(std::move(run));
++    }
++    const auto name = new std::string(test.name);
++    test.info = new test::TestInfo{static_cast<uintptr_t>(begin),
++                                   static_cast<uintptr_t>(begin + test.code.size()),
++                                   name->c_str(),
++                                   nullptr,
++                                   nullptr,
++                                   0,
++                                   ignored_flags_mask};
++    gTests.push_back(test.info);
++    gRecordedTests.emplace(gTests.back(), std::move(test));
++  }
++}
++
+ static void InitFlags(void) {
++#if X86_HOST
+   asm("pushfq;"
+       "pop %0;"
+       :
+       : "m"(gRflagsInitial));
++#endif
+ }
+ 
+ #if 32 == ADDRESS_SIZE_BITS
+@@ -832,7 +1023,9 @@
+ // Resets the flags to sane defaults. This will disable the trap flag, the
+ // alignment check flag, and the CPUID capability flag.
+ static void ResetFlags(void) {
++#if X86_HOST
+   asm("push %0; popfq;" : : "m"(gRflagsInitial));
++#endif
+ }
+ 
+ // clear the exception flags in mxcsr
+@@ -849,6 +1042,7 @@
+ #  define FE_DENORMALOPERAND 0x2
+ #endif
+ static void FixGlibcMxcsrBug() {
++#if X86_HOST
+   const uint32_t FE_ALL_EXCEPT_X86 = (FE_ALL_EXCEPT | FE_DENORMALOPERAND);
+   uint32_t mxcsr = 0;  // temporarily holds our MXCSR
+   asm("stmxcsr %0;" : "=m"(mxcsr));
+@@ -862,6 +1056,7 @@
+   mxcsr |= (FE_ALL_EXCEPT_X86 << 7);
+ 
+   asm("ldmxcsr %0;" : : "m"(mxcsr));
++#endif
+ }
+ 
+ }  // namespace
+@@ -878,9 +1073,27 @@
+   return !!memcmp(&a, &b, sizeof(a));
+ }
+ 
++// Report an opposite sign on a quiet NaN separately from other mismatches.
++// Only for replay, and only for the lane width of the tested instruction.
++// check-results.sh checks the number of these against expected-arm64.
++template <typename T>
++static void CountNaNSigns(void *lifted, const void *native, size_t size,
++                          T sign, T quiet_nan) {
++  for (size_t i = 0; i < size; i += sizeof(T)) {
++    T a, b;
++    auto out = static_cast<char *>(lifted) + i;
++    memcpy(&a, out, sizeof(a));
++    memcpy(&b, static_cast<const char *>(native) + i, sizeof(b));
++    if ((a ^ b) == sign && (a & quiet_nan) == quiet_nan) {
++      ++gCount.nan_signs;
++      memcpy(out, &b, sizeof(b));
++    }
++  }
++}
++
+ static void RunWithFlags(const test::TestInfo *info, Flags flags,
+                          std::string desc, uint64_t arg1, uint64_t arg2,
+-                         uint64_t arg3) {
++                         uint64_t arg3, uint32_t flag_bits, const Run *recorded) {
+ 
+   // Can't fit a 64-bit stack address into a 32-bit register.
+   auto stack_addr = reinterpret_cast<uintptr_t>(&(gLiftedStack.bytes[0]));
+@@ -915,16 +1128,27 @@
+   // we want to run the native and lifted testcases on the same stack so that
+   // we can compare that they both operate on the stack in the same ways.
+   auto native_test_faulted = false;
+-  if (!sigsetjmp(gJmpBuf, true)) {
++  if (recorded) {
++    ApplyDifference(&gLiftedState, sizeof(gLiftedState), recorded->before);
++    memcpy(&gNativeState, &gLiftedState, sizeof(gNativeState));
++    ApplyDifference(&gNativeState, sizeof(gNativeState), recorded->after);
++    ApplyDifference(&gLiftedStack, sizeof(gLiftedStack), recorded->stack);
++    native_test_faulted = recorded->faulted;
++    gCount.native_fault += native_test_faulted;
++  } else if (!sigsetjmp(gJmpBuf, true)) {
+     gInNativeTest = true;
++#if X86_HOST
+     InvokeTestCase(arg1, arg2, arg3);
++#endif
+   } else {
+     native_test_faulted = true;
+     gCount.native_fault++;
+   }
+ 
+-  ImportX87State(native_state);
+-  ResetFlags();
++  if (!recorded) {
++    ImportX87State(native_state);
++    ResetFlags();
++  }
+ 
+   // Set up the RIP correctly.
+   lifted_state->gpr.rip.aword = static_cast<addr_t>(info->test_begin);
+@@ -935,6 +1159,16 @@
+   memcpy(&gNativeStack, &gLiftedStack, sizeof(gLiftedStack));
+   memcpy(&gLiftedStack, &gRandomStack, sizeof(gLiftedStack));
+ 
++  if (gRecording.is_open() && (0x00U == flag_bits || 0x7FU == flag_bits ||
++                               0x55U == flag_bits || 0x2AU == flag_bits)) {
++    static const State kNoState = {};
++    gRuns.push_back({desc, flag_bits, {arg1, arg2, arg3}, native_test_faulted,
++                     Difference(&gLiftedState, &kNoState, sizeof(State)),
++                     Difference(&gNativeState, &gLiftedState, sizeof(State)),
++                     Difference(&gNativeStack, &gRandomStack,
++                                sizeof(gNativeStack))});
++  }
++
+   auto lifted_func = gTranslatedFuncs[info->test_begin];
+ 
+   // This will execute on our stack but the lifted code will operate on
+@@ -1077,7 +1311,24 @@
+ 
+   // Compare the register states.
+   for (auto i = 0UL; i < kNumVecRegisters; ++i) {
+-    EXPECT_EQ(lifted_state->vec[i], native_state->vec[i]);
++    auto &actual = lifted_state->vec[i];
++    const auto &expected = native_state->vec[i];
++    if (recorded && !(actual == expected)) {
++      // gen-tests.py vector() writes xmm1 for SSE and xmm2/ymm2 for AVX.
++      // The upstream scalar FMA fixtures write the low half of xmm0.
++      const auto name = info->test_name;
++      const auto dest = !strncmp(name, "MG_v", 4) ? 2U : 1U;
++      const auto width = strstr(name, "_y_") ? 32U : 16U;
++      if (i == dest && strstr(name, "ps_")) {
++        CountNaNSigns<uint32_t>(&actual, &expected, width,
++                                0x80000000U, 0x7fc00000U);
++      } else if ((i == dest && strstr(name, "pd_")) ||
++                 (i == 0 && strstr(name, "SDv"))) {
++        CountNaNSigns<uint64_t>(&actual, &expected, i == 0 ? 8U : width,
++                                0x8000000000000000ULL, 0x7ff8000000000000ULL);
++      }
++    }
++    EXPECT_EQ(actual, expected);
+   }
+ 
+   EXPECT_EQ(lifted_state->rflag, native_state->rflag)
+@@ -1225,6 +1476,19 @@
+ TEST_P(InstrTest, SemanticsMatchNative) {
+   auto info = GetParam();
+   gCount = {};
++  gRuns.clear();
++  const auto recorded = gRecordedTests.find(info);
++
++  // LLVM can compile no x87 arithmetic for another CPU, so there a lifted test
++  // may be missing.
++  if (recorded != gRecordedTests.end() && gTranslatedFuncs[info->test_begin]) {
++    for (const auto &run : recorded->second.runs) {
++      if (!HasFailure() || FLAGS_keep_going) {
++        RunWithFlags(info, {}, run.desc, run.args[0], run.args[1], run.args[2],
++                     run.flags, &run);
++      }
++    }
++  }
+   for (auto args = info->args_begin; args < info->args_end;
+        args += info->num_args) {
+     std::stringstream ss;
+@@ -1277,18 +1541,31 @@
+       flags.of = eflags.of;
+ 
+       if (!HasFailure() || FLAGS_keep_going) {
+-        RunWithFlags(info, flags, ss2.str(), args[0], args[1], args[2]);
++        RunWithFlags(info, flags, ss2.str(), args[0], args[1], args[2], i,
++                     nullptr);
+       }
+     }
+   }
++  if (gRecording.is_open()) {
++    if (!HasFailure()) {
++      CHECK_EQ(gRuns.size() * 32, gCount.runs - gCount.native_sigill);
++    }
++    RecordTest(info);
++  }
++  const auto code = recorded != gRecordedTests.end()
++                        ? recorded->second.code
++                        : std::string(reinterpret_cast<const char *>(info->test_begin),
++                                      info->test_end - info->test_begin);
+   std::cout << std::dec << "COUNT " << info->test_name << " failed=" << HasFailure()
+             << " runs=" << gCount.runs << " native_sigill=" << gCount.native_sigill
+             << " lifted_sigill=" << gCount.lifted_sigill << " native_fault=" << gCount.native_fault
+             << " lifted_signal=" << gCount.lifted_signal << " lifted_error=" << gCount.lifted_error
+-            << " compared=" << gCount.compared << " bytes=" << std::hex;
+-  for (auto a = info->test_begin; a < info->test_end; ++a) {
+-    std::cout << (*reinterpret_cast<const uint8_t *>(a) < 16 ? "0" : "")
+-              << static_cast<unsigned>(*reinterpret_cast<const uint8_t *>(a));
++            << " compared=" << gCount.compared
++            << " absent=" << !gTranslatedFuncs[info->test_begin]
++            << " nan_signs=" << gCount.nan_signs << " bytes=" << std::hex;
++  for (auto c : code) {
++    const auto byte = static_cast<uint8_t>(c);
++    std::cout << (byte < 16 ? "0" : "") << static_cast<unsigned>(byte);
+   }
+   std::cout << std::dec << std::endl;
+ }
+@@ -1302,6 +1579,7 @@
+ 
+ // Recover from a signal.
+ static void RecoverFromError(int sig_num, siginfo_t *, void *context_) {
++#if X86_HOST
+   if (gInNativeTest) {
+     memcpy(&gNativeState, &gLiftedState, sizeof(State));
+ 
+@@ -1353,6 +1631,7 @@
+     memcpy(&fpu, context->uc_mcontext.fpregs, sizeof(fpu));
+ #endif  // __APPLE__
+   }
++#endif  // X86_HOST
+   if (!gInNativeTest) {
+     gCount.lifted_signal++;
+   }
+@@ -1412,30 +1691,44 @@
+   auto this_exe = dlopen(nullptr, RTLD_NOW);
+ 
+   // Populate the tests vector.
+-  for (auto i = 0U;; ++i) {
+-    const auto &test = test::__x86_test_table_begin[i];
+-    if (&test >= &(test::__x86_test_table_end[0]))
+-      break;
+-    gTests.push_back(&test);
++  if (!FLAGS_replay.empty()) {
++    ReadRecording();
++  } else {
++#if X86_HOST
++    for (auto i = 0U;; ++i) {
++      const auto &test = test::__x86_test_table_begin[i];
++      if (&test >= &(test::__x86_test_table_end[0]))
++        break;
++      gTests.push_back(&test);
++    }
++#else
++    LOG(FATAL) << "This CPU runs no x86 code. Name a recording with --replay.";
++#endif
++
++    // Populate the random stack.
++    memset(&gRandomStack, 0, sizeof(gRandomStack));
++    for (auto &b : gRandomStack.bytes) {
++      b = static_cast<uint8_t>(random());
++    }
++  }
+ 
++  for (auto test : gTests) {
+     std::stringstream ss;
+-    ss << test.test_name << "_lifted";
++    ss << test->test_name << "_lifted";
+     auto sym_func = dlsym(this_exe, ss.str().c_str());
+     if (!sym_func) {
+       sym_func = dlsym(this_exe, (std::string("_") + ss.str()).c_str());
+     }
+ 
+-    CHECK(nullptr != sym_func)
+-        << "Could not find code for test case " << test.test_name;
++    CHECK(nullptr != sym_func || !FLAGS_replay.empty())
++        << "Could not find code for test case " << test->test_name;
+ 
+     auto lifted_func = reinterpret_cast<LiftedFunc *>(sym_func);
+-    gTranslatedFuncs[test.test_begin] = lifted_func;
++    gTranslatedFuncs[test->test_begin] = lifted_func;
+   }
+ 
+-  // Populate the random stack.
+-  memset(&gRandomStack, 0, sizeof(gRandomStack));
+-  for (auto &b : gRandomStack.bytes) {
+-    b = static_cast<uint8_t>(random());
++  if (!FLAGS_record.empty()) {
++    StartRecording();
+   }
+ 
+   testing::InitGoogleTest(&argc, argv);

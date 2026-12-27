@@ -10,8 +10,8 @@
 #          - on two threads at once, through tests/fixtures/verify-atomics.c, those lose no change even
 #            when __remill_atomic_begin and __remill_atomic_end do nothing, and nor does any of the
 #            others when the two keep threads apart.
-#          On any other CPU it exits 77 before running them. On a host that cannot run the arch it
-#          exits 77 first. CLANG22 names a clang22 clang++ (default
+#          For arm64 the lifted code is compiled for arm64 and only it runs: no x86 code does there. On a host that cannot run the arch it
+#          exits 77. CLANG22 names a clang22 clang++ (default
 #          /usr/local/mavergreen/clang22/bin/clang++); its clang and llvm-objdump are used.
 #          The linux-x86_64 (ELF) variant: on a Linux Mint 27 x86_64 host, with IR that a Mac's remill-lift
 #          made of the same bytes, it printed "PASS: test-atomics (71 instructions, ...)", also when held
@@ -25,9 +25,15 @@ if [ "$runs" = no ]; then
   echo "SKIP: $cannot"; exit 77
 fi
 # platform: tests/test-gaps.sh -- it says why Linux needs these flags.
-case "$os" in
-  Darwin) target=x86_64-apple-macos10.9 los=macos cfg= ldflags= ;;
-  Linux) target=x86_64-linux-gnu los=linux cfg=--no-default-config ldflags="-rtlib=libgcc -pthread" ;;
+lower=
+case "$os/$arch" in
+  Darwin/arm64)
+    target=x86_64-apple-macos10.9 los=macos cfg= ldflags=
+    die() { fail "$*"; }
+    . "$ROOT/build/darwin-env.sh"
+    lower="$CFLAGS -O2" ldflags="$LDFLAGS" ;;
+  Darwin/*) target=x86_64-apple-macos10.9 los=macos cfg= ldflags= ;;
+  Linux/*) target=x86_64-linux-gnu los=linux cfg=--no-default-config ldflags="-rtlib=libgcc -pthread" ;;
   *) echo "SKIP: no fixture variant for $os"; exit 77 ;;
 esac
 
@@ -48,10 +54,11 @@ F="$ROOT/tests/fixtures"
 W="$B/remill-atomics-$arch"
 rm -rf "$W"
 mkdir -p "$W"
-LOWER="$cfg -target $target -march=core2 -mno-avx -mno-avx2 -O2"
+NATIVE="$cfg -target $target -march=core2 -mno-avx -mno-avx2 -O2"
+LOWER="${lower:-$NATIVE}"
 
 # shellcheck disable=SC2086
-"$CC" $LOWER -c "$F/atomics.c" -o "$W/native.o" || fail "atomics.c did not compile"
+"$CC" $NATIVE -c "$F/atomics.c" -o "$W/native.o" || fail "atomics.c did not compile"
 "$OBJDUMP" -d "$W/native.o" > "$W/native.dis"
 hex="$(awk '$2 == "<atomics>:" { f = 1; next } f && /^$/ { exit } f {
     sub(/^ *[0-9a-f]+: */, ""); n = split($0, w, /[ \t]+/)
@@ -82,17 +89,15 @@ calls compare_exchange_memory_64 2
 calls compare_exchange_memory_128 1
 
 # shellcheck disable=SC2086
-nice -n 19 "$CC" $LOWER -c "$W/f.ll" -o "$W/lowered.o" > "$W/lower.log" 2>&1 \
-  || { cat "$W/lower.log" >&2; fail "clang22 did not lower atomics.c's lifted IR for core2"; }
+nice -n 19 "$CC" $LOWER -Wno-override-module -c "$W/f.ll" -o "$W/lowered.o" > "$W/lower.log" 2>&1 \
+  || { cat "$W/lower.log" >&2; fail "clang22 did not lower atomics.c's lifted IR"; }
 # shellcheck disable=SC2086
 nice -n 19 "$CC" $LOWER -Wall -Wextra -Werror -DLIFTED=sub_1000 -DENTRY=4096 -c "$F/verify-atomics.c" \
   -o "$W/verify.o" || fail "verify-atomics.c did not compile"
-if [ "$cpu" != x86_64 ]; then
-  [ -z "$failed" ] || exit 1
-  echo "SKIP: lifted and lowered atomics.c, but this CPU cannot run its native code"; exit 77
-fi
+native="$W/native.o"
+[ "$arch" != arm64 ] || native=
 # shellcheck disable=SC2086
-nice -n 19 "$CC" $LOWER $ldflags "$W/verify.o" "$W/lowered.o" "$W/native.o" -o "$W/verify" > "$W/link.log" 2>&1 \
+nice -n 19 "$CC" $LOWER $ldflags "$W/verify.o" "$W/lowered.o" ${native:+"$native"} -o "$W/verify" > "$W/link.log" 2>&1 \
   || { cat "$W/link.log" >&2; fail "verify-atomics did not link"; }
 rc=0
 "$W/verify" > "$W/run.log" 2>&1 || rc=$?

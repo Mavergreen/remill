@@ -1,0 +1,1 @@
+Remill now runs natively on Apple Silicon with macOS 11 or later, and the Mac archive name changes from macos-x86_64 to macos-universal.

@@ -8,7 +8,9 @@
 #          that it does run is first built from SRC, in PREFIX.build/host-sleigh; SLEIGH_EXECUTABLE names
 #          one to use instead. --compiler-only builds and installs the spec compiler and nothing else,
 #          on Linux with linux-env.sh's libc++ for a tool, so it needs no libcxx22. Without it,
-#          linux-x86_64 takes LLVM_PREFIX or LIBCXX22_PREFIX, as build-deps.sh does.
+#          linux-x86_64 takes LLVM_PREFIX or LIBCXX22_PREFIX, as build-deps.sh does. arm64 takes
+#          LLVM_PREFIX, for the libcxx22 it bundles, which the arm64 spec compiler links and which itself does not ship.
+#          HOST_LLVM_PREFIX overrides the arm64 host compiler's llvm22 when targeting Intel.
 set -eu
 usage() { echo "usage: build-sleigh.sh --arch x86_64|arm64|linux-x86_64 [--compiler-only] SRC PREFIX" >&2; exit 2; }
 die() { echo "build-sleigh: $*" >&2; exit 1; }
@@ -51,6 +53,11 @@ mkdir -p "$B"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 
 if [ -n "$cross" ]; then
+  if [ "$cross" = arm64 ]; then
+    host_llvm="${HOST_LLVM_PREFIX:-$(sh "$ROOT/build/fetch-llvm22.sh" --arch arm64)}" || die "no arm64 llvm22 for the host spec compiler"
+    LLVM_PREFIX=$host_llvm
+    export LLVM_PREFIX
+  fi
   sh "$ROOT/build/build-sleigh.sh" --arch "$cross" --compiler-only "$SRC" "$B/host-sleigh"
   SLEIGH_EXECUTABLE="$B/host-sleigh/bin/sleigh"
 fi
@@ -62,6 +69,12 @@ if [ "$arch" = linux-x86_64 ]; then
   LDFLAGS="$LDFLAGS $libcxx_rpath"
 else
   . "$ROOT/build/darwin-env.sh"
+  if [ "$arch" = arm64 ]; then
+    # platform: clang22 has no libc++ of its own to link into an arm64 program, as it has for x86_64.
+    libcxx="${LLVM_PREFIX:-}/deps/libcxx22/lib/libc++.1.dylib"
+    [ -f "$libcxx" ] || die "arm64 needs LLVM_PREFIX, an llvm22 that bundles deps/libcxx22/lib/libc++.1.dylib"
+    LDFLAGS="$LDFLAGS -nostdlib++ $libcxx -Wl,-rpath,${libcxx%/*}"
+  fi
 fi
 # spec: INGREDIENTS.md "Building the Mac slice on Linux" -- the spec compiler's choices hang on how a double is
 #       rounded, so whatever CPU it is compiled for, it must round alike.
@@ -74,7 +87,7 @@ specs=ON
 # platform: sleigh clones Ghidra and runs `git am` on it, unless
 #           FETCHCONTENT_SOURCE_DIR_GHIDRASOURCE names a tree, which it takes as it is. Its
 #           find_package(Git) is unconditional, and its version stamp runs what that finds.
-"$CMAKE" -S "$SRC/sleigh" -B "$B/sleigh" \
+"$CMAKE" -S "$SRC/sleigh" -B "$B/sleigh" ${cmake_arch:+"$cmake_arch"} \
   -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_INSTALL_PREFIX="$PREFIX" \
   -DCMAKE_INSTALL_LIBDIR=lib \

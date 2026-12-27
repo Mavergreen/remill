@@ -5,7 +5,7 @@
 #          Gates PREFIX on one C++ runtime per process. libLLVM.dylib and remill pass each other std
 #          objects, so both must use libcxx22's shared libc++; two copies disagree, for one, on what
 #          std::generic_category() is. One line for each finding, naming the file, and exit 1 when a
-#          Mach-O image:
+#          Mach-O image, or any one slice of a universal one:
 #          - carries a private libc++, whole or in part: shipyard's macho-libcxx.sh finds in it a
 #            symbol that only libc++'s own sources define;
 #          - has no local symbols, which is where that would show;
@@ -41,11 +41,30 @@ bad=0 images=0 archives=0
 finding() { echo "check-images: $*" >&2; bad=$((bad + 1)); }
 
 find "$P" -type f > "$T/files"
+. "$SHIPYARD/lib/mach-nm.sh"
 while IFS= read -r f; do
   r="${f#"$P"/}"
   od -An -tx1 -N8 "$f" > "$T/magic" 2> "$T/err" || { cat "$T/err" >&2; die "cannot read $r"; }
-  case "$(tr -d ' \n' < "$T/magic")" in
-    cffaedfe*|cafebabe*) kind=image; images=$((images + 1)) ;;
+  magic="$(tr -d ' \n' < "$T/magic")"
+  # platform: universal images and static archives have the same outer header. Require the same kind in every slice.
+  case "$magic" in
+    cafebabe*)
+      shipyard_fat_slices "$f" "$T" > "$T/slices" || die "cannot read the slices of $r"
+      magic=
+      while IFS='	' read -r a slice; do
+        od -An -tx1 -N8 "$slice" > "$T/magic" || die "cannot read $r ($a)"
+        case "$(tr -d ' \n' < "$T/magic")" in
+          cffaedfe*) m=cffaedfe ;;
+          213c617263683e0a) m=213c617263683e0a ;;
+          *) die "$r ($a) is neither a 64-bit Mach-O image nor a static archive" ;;
+        esac
+        [ "${magic:-$m}" = "$m" ] || die "$r mixes images and archives"
+        magic=$m
+      done < "$T/slices"
+      [ -n "$magic" ] || die "$r has no slices" ;;
+  esac
+  case "$magic" in
+    cffaedfe*) kind=image; images=$((images + 1)) ;;
     213c617263683e0a) kind=archive; archives=$((archives + 1)) ;;
     cefaedfe*|feedface*) finding "$r is a 32-bit Mach-O file, which this gate does not read"; continue ;;
     feedfacf*) finding "$r is a big-endian Mach-O file, which this gate does not read"; continue ;;
@@ -67,21 +86,35 @@ while IFS= read -r f; do
   grep -E '^[^ ]+ image ' "$T/cxx" > "$T/image" || finding "macho-libcxx.sh reports no C++ image in $r"
   ! grep -Eqv ' (guard|stateless) [0-9]+ [a-z-]+$| no-symtab$| no-guard [0-9]+ symtab$' "$T/image" \
     || finding "macho-libcxx.sh does not vouch for $r: $(cat "$T/image")"
-  "$OTOOL" -arch all -l "$f" > "$T/l" 2> "$T/err" || { cat "$T/err" >&2; die "$OTOOL cannot read $r"; }
-  awk '$1 == "cmd" { c = $2 }
-       c ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/ && $1 == "name" ||
-       c == "LC_RPATH" && $1 == "path" {
-         p = $0; sub(/^ *(name|path) /, "", p); sub(/ \(offset [0-9]+\)$/, "", p)
-         print (c == "LC_RPATH" ? "rpath" : "load"), p }' "$T/l" > "$T/refs"
-  grep -qx 'load @rpath/libc++\.1\.dylib' "$T/refs" || finding "$r does not load @rpath/libc++.1.dylib"
-  while read -r what path; do
-    case "$what $path" in
-      'load /usr/lib/libc++.1.dylib') finding "$r loads $path, not libcxx22's" ;;
-      'load /usr/lib/'*|'load /System/'*|'load @'*|'rpath @loader_path/'*) ;;
-      load*) finding "$r loads $path, an absolute path" ;;
-      *) finding "$r has rpath $path, not relative to @loader_path" ;;
-    esac
-  done < "$T/refs"
+  # platform: llvm-lipo -info ends "... are: x86_64 arm64" for a universal file, "... is architecture: x86_64" for another.
+  "$LIPO" -info "$f" > "$T/archs" 2> "$T/err" || { cat "$T/err" >&2; die "$LIPO cannot read $r"; }
+  slices="$(sed -n 's/.*: //p' "$T/archs" | tr -d '\n')"
+  slices="${slices% }"
+  [ -n "$slices" ] || die "$LIPO names no slice of $r"
+  # shellcheck disable=SC2086 # one word per slice
+  printf '%s\n' $slices | sort > "$T/want"
+  cut -d ' ' -f1 "$T/image" | sort > "$T/got"
+  cmp -s "$T/want" "$T/got" || finding "macho-libcxx.sh did not report each slice of $r exactly once"
+  # shellcheck disable=SC2086 # one word per slice
+  for a in $slices; do
+    at="$r"
+    case "$slices" in *' '*) at="$r ($a)" ;; esac
+    "$OTOOL" -arch "$a" -l "$f" > "$T/l" 2> "$T/err" || { cat "$T/err" >&2; die "$OTOOL cannot read $at"; }
+    awk '$1 == "cmd" { c = $2 }
+         c ~ /^LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/ && $1 == "name" ||
+         c == "LC_RPATH" && $1 == "path" {
+           p = $0; sub(/^ *(name|path) /, "", p); sub(/ \(offset [0-9]+\)$/, "", p)
+           print (c == "LC_RPATH" ? "rpath" : "load"), p }' "$T/l" > "$T/refs"
+    grep -qx 'load @rpath/libc++\.1\.dylib' "$T/refs" || finding "$at does not load @rpath/libc++.1.dylib"
+    while read -r what path; do
+      case "$what $path" in
+        'load /usr/lib/libc++.1.dylib') finding "$at loads $path, not libcxx22's" ;;
+        'load /usr/lib/'*|'load /System/'*|'load @'*|'rpath @loader_path/'*) ;;
+        load*) finding "$at loads $path, an absolute path" ;;
+        *) finding "$at has rpath $path, not relative to @loader_path" ;;
+      esac
+    done < "$T/refs"
+  done
 done < "$T/files"
 [ "$images" -gt 0 ] || die "$P holds no Mach-O image"
 [ "$bad" -eq 0 ] || die "$bad finding(s) in $images image(s) and $archives static libraries"

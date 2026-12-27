@@ -10,7 +10,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 die() { fail "$*"; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
-if [ "$arch" = linux-x86_64 ] && [ -z "${LLVM_PREFIX:-}" ]; then
+if [ "$arch" != x86_64 ] && [ -z "${LLVM_PREFIX:-}" ]; then
   LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
   export LLVM_PREFIX
 fi
@@ -102,6 +102,10 @@ EOF
     LDFLAGS="$LDFLAGS $libcxx_rpath"
   else
     . "$ROOT/build/darwin-env.sh"
+    if [ "$arch" = arm64 ]; then
+      lib="$LLVM_PREFIX/deps/libcxx22/lib"
+      LDFLAGS="$LDFLAGS -nostdlib++ $lib/libc++.1.dylib -Wl,-rpath,$lib"
+    fi
   fi
   "$CMAKE" -S "$W/probe" -B "$W/probe/b" -DCMAKE_PREFIX_PATH="$W/prefix" \
     -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF > "$W/probe/configure.log" &&

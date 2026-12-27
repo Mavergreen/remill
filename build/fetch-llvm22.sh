@@ -1,24 +1,24 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: sh build/fetch-llvm22.sh --arch x86_64|arm64|linux-x86_64
+#   usage: sh build/fetch-llvm22.sh --arch x86_64|arm64|universal|linux-x86_64
 #          Prints the prefix of the llvm22 release components/llvm22/version pins, for use as
 #          LLVM_PREFIX: its standalone archive, verified against that release's SHA256SUMS and unpacked,
 #          never installed, at $MAVERICKS_BUILD_ROOT/remill-llvm22-<arch>/llvm22. The archive bundles
 #          the libcxx22 it was built against at deps/libcxx22. A tree already there is reused while it
-#          still matches. The Mac archive is universal; this keeps <arch>'s slice of each file, all that remill
-#          for <arch> links and bundles. Refuses arm64, for which remill takes no llvm22 yet.
+#          still matches. The Mac archive is universal; for x86_64 and arm64 this keeps that slice of each file, all
+#          that a build of that slice links. universal keeps both, for package.sh to bundle.
 #          For linux-x86_64 the archive is llvm22's Linux one, whose LLVM for Linux is the prefix this
 #          prints, .../llvm22/x86_64-unknown-linux-gnu. It bundles no libcxx22, so libcxx22's own Linux
 #          archive, of the release components/clang22/version pins, is put beside llvm22, as installed.
 set -eu
-usage() { echo "usage: fetch-llvm22.sh --arch x86_64|arm64|linux-x86_64" >&2; exit 2; }
+usage() { echo "usage: fetch-llvm22.sh --arch x86_64|arm64|universal|linux-x86_64" >&2; exit 2; }
 die() { echo "fetch-llvm22: $*" >&2; exit 1; }
 [ "$#" -eq 2 ] && [ "$1" = --arch ] || usage
 arch=$2
 case "$arch" in
-  x86_64) platform=macos-universal thin=$arch ;;
+  x86_64|arm64) platform=macos-universal thin=$arch ;;
+  universal) platform=macos-universal thin= ;;
   linux-x86_64) platform=$arch thin= ;;
-  arm64) die "remill takes no $arch llvm22 yet, so it cannot be built for $arch" ;;
   *) usage ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

@@ -1,7 +1,7 @@
 name: release
 
-# spec: INGREDIENTS.md "Building the Mac slice on Linux" -- remill for Mac OS X 10.9 x86_64, built and
-#       packaged on Linux, checked there as far as a Linux host can, then installed and run on 10.9.
+# spec: INGREDIENTS.md "Building the Mac slice on Linux" -- Intel and Apple Silicon slices built and
+#       packaged on Linux, checked there as far as a Linux host can, then installed and run on 10.9 and macOS 26.
 # spec: INGREDIENTS.md "Linux archive" -- remill for x86_64 Linux, built in ubuntu 22.04, tested as packaged,
 #       then run in a clean Linux guest.
 
@@ -89,8 +89,37 @@ jobs:
           stale="$(sh build/pin-sources.sh fill origin/main)"
           [ -z "$stale" ] || { printf '::error::components/*/version should hold (name, REF, DIGEST, SHA256):\n%s\n' "$stale"; exit 1; }
 
-  build:
+  slice:
     needs: version-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    strategy:
+      matrix:
+        arch: [x86_64, arm64]
+    env:
+      ARCH: ${{ matrix.arch }}
+      VER: ${{ needs.version-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build one Mac slice
+        run: |
+          set -eu
+          command -v ninja || { sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build; }
+          sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+          printf '%s\n' "$VER" > VERSION
+          sh build/build.sh --arch "$ARCH" "$RUNNER_TEMP/remill"
+          tar -C "$RUNNER_TEMP/remill" -czf "$RUNNER_TEMP/$ARCH.tar.gz" .
+          sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-slice-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  build:
+    needs: [version-check, slice]
     runs-on: ubuntu-latest
     timeout-minutes: 355
     outputs:
@@ -125,13 +154,24 @@ jobs:
         run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
       - name: Version
         run: printf '%s\n' "$VER" > VERSION
-      - name: Build remill
-        run: sh build/build.sh --arch x86_64 "$REMILL_STAGE"
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: remill-slice-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/slices
+      - name: Merge both Mac slices
+        run: |
+          set -eu
+          for arch in x86_64 arm64; do
+            mkdir "$RUNNER_TEMP/$arch"
+            tar -C "$RUNNER_TEMP/$arch" -xzf "$RUNNER_TEMP/slices/$arch.tar.gz"
+          done
+          sh build/merge-slices.sh "$RUNNER_TEMP/x86_64" "$RUNNER_TEMP/arm64" "$REMILL_STAGE"
       - name: Package the standalone archive, then the pkg derived from it
         run: |
           set -eu
           app="$(sh build/updater.sh "$VER" "$RUNNER_TEMP/updater")"
-          llvm="$(sh build/fetch-llvm22.sh --arch x86_64)"
+          llvm="$(sh build/fetch-llvm22.sh --arch universal)"
           sh build/package.sh "$REMILL_STAGE" "$llvm" "$app" "$VER" "$REMILL_DIST" > "$RUNNER_TEMP/packaged"
           echo "ARCHIVE=$(sed -n 1p "$RUNNER_TEMP/packaged")" >> "$GITHUB_ENV"
           echo "PKG=$(sed -n 2p "$RUNNER_TEMP/packaged")" >> "$GITHUB_ENV"
@@ -140,8 +180,11 @@ jobs:
       - name: Build the X86 test programs
         run: |
           set -eu
-          LLVM_PREFIX="$(sh build/fetch-llvm22.sh --arch x86_64)"; export LLVM_PREFIX
-          sh build/build-x86-tests.sh "$MAVERICKS_BUILD_ROOT/remill-x86_64/src" "$REMILL_STAGE" "$RUNNER_TEMP/x86-tests" amd64
+          src="$MAVERICKS_BUILD_ROOT/remill-x86_64/src"
+          sh build/fetch-upstreams.sh "$src"
+          LLVM_PREFIX="$(sh build/fetch-llvm22.sh --arch universal)"; export LLVM_PREFIX
+          sh build/build-x86-tests.sh "$src" "$REMILL_STAGE" "$RUNNER_TEMP/x86-tests" amd64
+          sh build/build-x86-tests.sh --arm64 "$src" "$REMILL_STAGE" "$RUNNER_TEMP/arm-tests"
       - name: Release notes
         run: |
           sh "$SHIPYARD_SCRIPTS/release-notes.sh" --tag "$VER" --version "$VER" --product Remill --min-os 10.9.5 \
@@ -185,6 +228,12 @@ jobs:
         with:
           name: remill-x86-tests
           path: ${{ runner.temp }}/x86-tests/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-arm-tests
+          path: ${{ runner.temp }}/arm-tests/*
           if-no-files-found: error
 
   build-linux:
@@ -248,7 +297,12 @@ jobs:
           a="$(sh build/package-linux.sh "$RUNNER_TEMP/remill" "$REMILL_DIST/remill-$VER.pkg" "$VER" "$REMILL_DIST")"
           (cd "$REMILL_DIST" && sha256sum "${a##*/}") > "$RUNNER_TEMP/host-sums/remill-host.sha256"
       - name: Test the Linux archive
-        run: sh tests/test-linux-archive.sh
+        run: X86_FOR_ARM64="$RUNNER_TEMP/recording" sh tests/test-linux-archive.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-recording
+          path: ${{ runner.temp }}/recording/*
+          if-no-files-found: error
       - name: Artifact conformance
         run: |
           set -euo pipefail
@@ -319,6 +373,48 @@ jobs:
             sh tests/test-relocated.sh
             X86_TESTS="$PWD/x86-tests" X86_TESTS_AVX=no sh tests/test-x86-suite.sh
 
+  modern-smoke:
+    needs: [version-check, build, collect]
+    if: needs.build.outputs.publish == 'yes' || needs.build.outputs.as_main_publish == 'yes'
+    runs-on: macos-26
+    timeout-minutes: 20
+    env:
+      VER: ${{ needs.version-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-darwin, path: dist }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-arm-tests, path: arm-tests }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-recording, path: arm-tests }
+      - id: requires
+        run: |
+          pin() { tr -d '[:space:]' < "components/$1/version"; }
+          echo "products=libcxx22@$(pin clang22) llvm22@$(pin llvm22) ninja@$(pin ninja)" >> "$GITHUB_OUTPUT"
+      - uses: Mavergreen/shipyard/.github/actions/install@v1
+        with: { products: "${{ steps.requires.outputs.products }}" }
+      - name: Install and test the arm64 package and relocated archive
+        run: |
+          set -eu
+          [ "$(uname -m)" = arm64 ] && [ "$(arch)" = arm64 ] || exit 1
+          sudo /usr/sbin/installer -pkg "dist/remill-$VER.pkg" -target /
+          /usr/local/bin/mavergreen check
+          m=/usr/local/mavergreen
+          export PATH="$m/bin:$PATH" REMILL_STAGE="$m/remill" REMILL_DIST="$PWD/dist"
+          export LLVM_PREFIX="$m/llvm22" LIBCXX22_PREFIX="$m/libcxx22" X86_TESTS="$PWD/arm-tests"
+          cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
+          export CLANG22="$cl/bin/clang++"
+          /usr/bin/arch -arm64 "$REMILL_STAGE/bin/remill-lift" --version
+          sh tests/smoke-mavericks.sh "$VER"
+          for t in llvm-versions-agree gaps atomics consumer relocated; do
+            sh "tests/test-$t.sh" arm64
+          done
+          sh tests/x86-suite/check-ir.sh compare "$X86_TESTS"
+          if ! grep -qw AVX1.0 "$X86_TESTS/features"; then export X86_TESTS_AVX=no; fi
+          sh tests/test-x86-suite.sh arm64
+
   on-host:
     needs: [version-check, collect]
     runs-on: ubuntu-26.04
@@ -360,7 +456,7 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [version-check, pins, build, collect, on-mavericks, on-host, scan]
+    needs: [version-check, pins, build, collect, on-mavericks, modern-smoke, on-host, scan]
     if: needs.build.outputs.publish == 'yes'
     permissions:
       contents: write
@@ -386,7 +482,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, pins, build, build-linux, collect, on-mavericks, on-host, scan, publish, retry]
+    needs: [version-check, pins, slice, build, build-linux, collect, on-mavericks, modern-smoke, on-host, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1
