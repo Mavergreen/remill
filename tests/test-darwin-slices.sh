@@ -2,7 +2,8 @@
 # platform: host-agnostic
 #   usage: sh tests/test-darwin-slices.sh [x86_64|arm64]
 #          Default: x86_64. Checks that build/fetch-llvm22.sh refuses an archive its release's
-#          SHA256SUMS does not vouch for, and that it and build/build.sh refuse arm64 at once.
+#          SHA256SUMS does not vouch for and keeps one arch of what it accepts, and that it and
+#          build/build.sh refuse arm64 at once.
 #          Then builds the darwin slice with build/build.sh, from nothing, into
 #          $MAVERICKS_BUILD_ROOT/remill-darwin-<arch>/remill, and checks what it installs: the
 #          llvm22 pin, the arch's minos and SDK, one C++ runtime (build/check-images.sh), rpaths that
@@ -46,7 +47,7 @@ MAVERICKS_BUILD_ROOT="$T/refused" PYTHON3=/nonexistent \
 
 v="$(cat "$ROOT/components/llvm22/version")"
 rel="$T/releases/Mavergreen/llvm-22/releases/download/$v"
-a="llvm22-$v-macos-x86_64.tar.gz"
+a="llvm22-$v-macos-universal.tar.gz"
 mkdir -p "$rel" "$T/tree/llvm22-$v/lib"
 tar -czf "$rel/$a" -C "$T/tree" "llvm22-$v"
 vouch() {  # SHA256SUMS-LINE REASON
@@ -94,9 +95,12 @@ sh "$ROOT/build/check-images.sh" "$S" || fail "the image gate refused the stage"
 "$CL/bin/llvm-otool" -L "$S/bin/remill-lift" | grep -q '@rpath/libLLVM.dylib ' || fail "remill-lift does not link libLLVM.dylib"
 ! find "$S" -type f -exec sh -c 'for f; do case "$(od -An -tx1 -N4 "$f" | tr -d " ")" in 7f454c46) echo "$f" ;; esac; done' sh {} + \
   | grep . >&2 || fail "the stage holds ELF files"
-for a in "$S"/lib/*.a; do
-  "$CL/bin/llvm-lipo" -info "$a" > "$T/archs" 2>&1 && [ "$(sed -n 's/.*: //p' "$T/archs" | tr -d ' \n')" = "$arch" ] \
-    || { cat "$T/archs" >&2; fail "${a##*/} is not $arch Mach-O"; }
+L="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22"
+# spec: build/package.sh -- the archive bundles llvm22's three dylibs as they are.
+for f in "$S"/lib/*.a "$L/lib/libLLVMCore.a" "$L/lib/libLLVM.dylib" "$L/deps/libcxx22/lib/libc++.1.dylib" \
+  "$L/deps/libcxx22/lib/libc++abi.1.dylib"; do
+  "$CL/bin/llvm-lipo" -info "$f" > "$T/archs" 2>&1 && [ "$(sed -n 's/.*: //p' "$T/archs" | tr -d ' \n')" = "$arch" ] \
+    || { cat "$T/archs" >&2; fail "${f##*/} is not for $arch alone"; }
 done
 ! LC_ALL=C grep -rlaF -e "$MAVERICKS_BUILD_ROOT" -e "$HOME/" "$S" >&2 || fail "those shipped files name the build host's directories"
 # spec: build/stage-deps.sh -- each host's CMake would put its own number here.
@@ -108,7 +112,7 @@ if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2> /dev/null)
 fi
 
 . "$ROOT/tests/lib/sibling-products.sh"
-sibling_products "$S" "$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")"
+sibling_products "$S" "$L"
 "$S/bin/remill-lift" --version > "$T/version" 2>&1 || { cat "$T/version" >&2; fail "remill-lift --version exited nonzero"; }
 DYLD_PRINT_LIBRARIES=1 "$S/bin/remill-lift" --arch aarch64 --bytes 1f2003d5 --ir_out "$T/nop.ll" \
   > "$T/lift" 2>&1 || { cat "$T/lift" >&2; fail "remill-lift does not lift an aarch64 NOP"; }

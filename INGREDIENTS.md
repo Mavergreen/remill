@@ -16,7 +16,7 @@ requires both ("Linux archive", below).
 | gflags | `components/gflags/version` |
 | glog | `components/glog/version` |
 | lifting-bits/sleigh | `components/sleigh/version`: moves only with remill |
-| llvm22 (`libLLVM`, which remill links; the Mac's archive bundles the libcxx22 every image links) | `components/llvm22/version`, fetched by `build/fetch-llvm22.sh` |
+| llvm22 (`libLLVM`, which remill links; the Mac's archive bundles the libcxx22 every image links) | `components/llvm22/version`, fetched by `build/fetch-llvm22.sh`, which keeps the x86_64 slice of the Mac's universal archive |
 | clang22 (compiles remill and its semantics; on a Mac its `clang.cfg` links parts of Recaulk into `remill-lift`, as it did into llvm22 and libcxx22) | `components/clang22/version` |
 | libcxx22 for Linux, whose shared libraries the Linux `remill-lift` links | `components/clang22/version`: one release makes both |
 | llvm-project (Linux builds only: the static libc++ of a spec compiler that only the build runs) | `components/clang22/llvm-project`: the LLVM release clang22 is built from and its tarball's SHA-256, moved by hand with it; shipyard's `fetch_host_libcxx.sh` refuses any other |
