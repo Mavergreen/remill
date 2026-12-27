@@ -2,6 +2,8 @@ name: release
 
 # spec: INGREDIENTS.md "Building the Mac slice on Linux" -- remill for Mac OS X 10.9 x86_64, built and
 #       packaged on Linux, checked there as far as a Linux host can, then installed and run on 10.9.
+# spec: INGREDIENTS.md "Linux archive" -- remill for x86_64 Linux, built in ubuntu 22.04, tested as packaged,
+#       then run in a clean Linux guest.
 
 on:
   push:
@@ -172,13 +174,86 @@ jobs:
           set -euo pipefail
           MAVERICKS_TEST_JOBS=1 sh "$SHIPYARD_SCRIPTS/run-repo-tests.sh" 2>&1 | tee "$RUNNER_TEMP/suite.log"
           sh build/check-suite-run.sh "$RUNNER_TEMP/suite.log" tests/expected-skips-linux
+      - name: Neither the build nor the tests wrote into the source tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-darwin
+          path: ${{ runner.temp }}/dist/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-x86-tests
+          path: ${{ runner.temp }}/x86-tests/*
+          if-no-files-found: error
+
+  build-linux:
+    needs: version-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Record the pre-build tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh" --record
+      - name: Build remill for Linux in ubuntu 22.04
+        run: |
+          set -eu
+          stage="$(sh build/build-linux-container.sh "$RUNNER_TEMP/linux")"
+          tar -C "$stage" -czf "$RUNNER_TEMP/remill-linux-stage.tar.gz" .
+      - name: The build did not write into the source tree
+        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: remill-linux-stage
+          path: ${{ runner.temp }}/remill-linux-stage.tar.gz
+          if-no-files-found: error
+
+  # spec: INGREDIENTS.md "Linux archive" -- the release's one artifact: what `build` packaged and signed, and
+  #       the Linux archive, with the checks that need both or the archive itself.
+  collect:
+    needs: [version-check, build, build-linux]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      VER: ${{ needs.version-check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - name: Build out of tree
+        run: |
+          {
+            echo "MAVERICKS_BUILD_ROOT=$RUNNER_TEMP/mm-build"
+            echo "REMILL_DIST=$RUNNER_TEMP/dist"
+            echo "JOBS=$(nproc)"
+          } >> "$GITHUB_ENV"
+      - name: Prerequisites (cpio for pkg payloads, ninja)
+        run: |
+          set -eu
+          for t in cpio ninja; do command -v "$t" > /dev/null || need="${need:-} $t"; done
+          [ -z "${need:-}" ] || { sudo apt-get update -qq && sudo apt-get install -y -qq cpio ninja-build; }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-darwin, path: "${{ runner.temp }}/dist" }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-linux-stage, path: "${{ runner.temp }}/linux-stage" }
+      - name: Package the Linux archive
+        run: |
+          set -eu
+          mkdir "$RUNNER_TEMP/remill" "$RUNNER_TEMP/host-sums"
+          tar -C "$RUNNER_TEMP/remill" -xzf "$RUNNER_TEMP/linux-stage/remill-linux-stage.tar.gz"
+          a="$(sh build/package-linux.sh "$RUNNER_TEMP/remill" "$REMILL_DIST/remill-$VER.pkg" "$VER" "$REMILL_DIST")"
+          (cd "$REMILL_DIST" && sha256sum "${a##*/}") > "$RUNNER_TEMP/host-sums/remill-host.sha256"
+      - name: Test the Linux archive
+        run: sh tests/test-linux-archive.sh
       - name: Artifact conformance
         run: |
           set -euo pipefail
           LIPO="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)/bin/llvm-lipo"; export LIPO
           sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$REMILL_DIST" "$VER" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
-      - name: Neither the build nor the tests wrote into the source tree
-        run: sh "$SHIPYARD_SCRIPTS/assert-tree-clean.sh"
       - uses: actions/upload-artifact@v7
         with:
           name: remill
@@ -186,8 +261,8 @@ jobs:
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
-          name: remill-x86-tests
-          path: ${{ runner.temp }}/x86-tests/*
+          name: remill-host-sums
+          path: ${{ runner.temp }}/host-sums/remill-host.sha256
           if-no-files-found: error
 
   on-mavericks:
@@ -204,7 +279,7 @@ jobs:
       - name: Install mavericks-shipyard
         uses: Mavergreen/shipyard/.github/actions/install@v1
       - uses: actions/download-artifact@v8
-        with: { name: remill, path: dist }
+        with: { name: remill-darwin, path: dist }
       - uses: actions/download-artifact@v8
         with: { name: remill-x86-tests, path: x86-tests }
       - name: Fetch what remill requires, and what its tests build with, for the guest
@@ -244,9 +319,37 @@ jobs:
             sh tests/test-relocated.sh
             X86_TESTS="$PWD/x86-tests" X86_TESTS_AVX=no sh tests/test-x86-suite.sh
 
+  on-host:
+    needs: [version-check, collect]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Install mavericks-shipyard
+        uses: Mavergreen/shipyard/.github/actions/install@v1
+      - uses: actions/download-artifact@v8
+        with: { name: remill, path: dist }
+      - uses: actions/download-artifact@v8
+        with: { name: remill-host-sums, path: sums }
+      - name: shipyard's scripts, and the version to expect, for the guest
+        env:
+          VER: ${{ needs.version-check.outputs.version }}
+        run: |
+          cp -R "$SHIPYARD_SCRIPTS" .shipyard-scripts
+          printf '%s\n' "$VER" > VERSION
+      # platform: on-host-smoke.sh lays the published llvm22 and libcxx22 the archive requires beside it.
+      - uses: Mavergreen/shipyard/.github/actions/guest@v1
+        with:
+          os: linux
+          arch: x86_64
+          packages: curl ca-certificates
+          script: |
+            sh .shipyard-scripts/on-host-smoke.sh --sums sums/remill-host.sha256 dist/remill-*-linux-x86_64.tar.gz -- sh tests/smoke-linux.sh /opt/mavergreen/remill "$(cat VERSION)"
+
   scan:
-    needs: [build]
-    if: always() && needs.build.result == 'success' && (needs.build.outputs.publish == 'yes' || needs.build.outputs.as_main_publish == 'yes')
+    needs: [build, collect]
+    if: always() && needs.collect.result == 'success' && (needs.build.outputs.publish == 'yes' || needs.build.outputs.as_main_publish == 'yes')
     permissions:
       actions: read
       contents: read
@@ -257,7 +360,7 @@ jobs:
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
   publish:
-    needs: [version-check, pins, build, on-mavericks, scan]
+    needs: [version-check, pins, build, collect, on-mavericks, on-host, scan]
     if: needs.build.outputs.publish == 'yes'
     permissions:
       contents: write
@@ -283,7 +386,7 @@ jobs:
   required:
     name: required (release)
     if: always()
-    needs: [version-check, pins, build, on-mavericks, scan, publish, retry]
+    needs: [version-check, pins, build, build-linux, collect, on-mavericks, on-host, scan, publish, retry]
     runs-on: ubuntu-latest
     steps:
       - uses: Mavergreen/shipyard/.github/actions/required-gate@v1

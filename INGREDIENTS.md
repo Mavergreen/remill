@@ -4,8 +4,9 @@ Every source a build fetches is a commit digest plus the SHA-256 of GitHub's tar
 fetched by `build/fetch-upstreams.sh`. The Mavergreen products are release tags, verified against that
 release's `SHA256SUMS`.
 
-What ships is for x86_64 alone: an installer package, which requires the llvm22 and libcxx22 products, and
-a standalone archive, which bundles what remill uses of both.
+What ships is for x86_64 alone. For the Mac: an installer package, which requires the llvm22 and libcxx22
+products, and a standalone archive, which bundles what remill uses of both. For Linux: one archive, which
+requires both ("Linux archive", below).
 
 | Ingredient | Pinned in |
 |---|---|
@@ -15,8 +16,11 @@ a standalone archive, which bundles what remill uses of both.
 | gflags | `components/gflags/version` |
 | glog | `components/glog/version` |
 | lifting-bits/sleigh | `components/sleigh/version`: moves only with remill |
-| llvm22 (`libLLVM.dylib`, which remill links, and the libcxx22 it bundles, which every image links) | `components/llvm22/version`, fetched by `build/fetch-llvm22.sh` |
-| clang22 (compiles remill and its semantics; its `clang.cfg` links parts of Recaulk into `remill-lift`, as it did into llvm22 and libcxx22) | `components/clang22/version` |
+| llvm22 (`libLLVM`, which remill links; the Mac's archive bundles the libcxx22 every image links) | `components/llvm22/version`, fetched by `build/fetch-llvm22.sh` |
+| clang22 (compiles remill and its semantics; on a Mac its `clang.cfg` links parts of Recaulk into `remill-lift`, as it did into llvm22 and libcxx22) | `components/clang22/version` |
+| libcxx22 for Linux, whose shared libraries the Linux `remill-lift` links | `components/clang22/version`: one release makes both |
+| llvm-project (Linux builds only: the static libc++ of a spec compiler that only the build runs) | `components/clang22/llvm-project`: the LLVM release clang22 is built from and its tarball's SHA-256, moved by hand with it; shipyard's `fetch_host_libcxx.sh` refuses any other |
+| ubuntu 22.04 (what the Linux archive is built in) | `build/linux/base-image`: its digest |
 | ninja (CI only: the 10.9 acceptance job builds `tests/test-consumer.sh`'s programs with it) | `components/ninja/version` |
 | GoogleTest (tests only: `tests/test-x86-suite.sh`'s programs hold it, and nothing that ships does) | `components/googletest/version`, fetched by `build/build-x86-tests.sh` |
 | Ghidra 10.3-dev, at the commit sleigh's `src/setup-ghidra-source.cmake` names for its `HEAD` type | `components/ghidra/version`: moves only with sleigh |
@@ -42,8 +46,8 @@ When a sleigh or remill bump changes them, refresh `patches/ghidra/` by hand;
 
 ## Tracking
 
-Renovate (`.github/renovate.json`) moves remill, gflags, glog, googletest, llvm22, clang22 and ninja;
-`tests/test-renovate-config.sh` checks what it reads. sleigh, XED and mbuild move only with remill, which
+Renovate (`.github/renovate.json`) moves remill, gflags, glog, googletest, llvm22, clang22, ninja and the
+digest of ubuntu 22.04; `tests/test-renovate-config.sh` checks what it reads. sleigh, XED and mbuild move only with remill, which
 names them (its `CMakeLists.txt` and `dependencies/xed.cmake`), and Ghidra only with sleigh, which names
 it (`src/setup-ghidra-source.cmake`). This build takes its own trees whatever those files say, so
 `build/fetch-upstreams.sh` stops it when a pin and its parent disagree.
@@ -89,8 +93,46 @@ installed beside remill, with its images in `bin/` or `lib/`:
     -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
     "-DCMAKE_INSTALL_RPATH=@loader_path/../../llvm22/lib;@loader_path/../../libcxx22/lib"
 
-`tests/test-consumer.sh` builds and runs such a program. A build for Linux, which ships nowhere, links the
-static LLVM that `LLVM_PREFIX` names (`tools/scratch-llvm.sh`).
+`tests/test-consumer.sh` builds and runs such a program.
+
+## Linux archive
+
+`remill-<V>-linux-x86_64.tar.gz` holds what the pkg does, for x86_64 Linux: `remill-lift`, the static
+libraries, headers and CMake config, and the semantics and specs. shipyard's `install-products.sh` lays it at
+`/usr/local/mavergreen/remill`, beside the Linux archives of llvm22 and libcxx22, which its `mavergreen.plist`,
+the pkg's own, requires. It bundles neither: that is a standalone archive's job, and a host archive is a
+product's prefix (shipyard's conventions, "Host archives").
+
+It has no Mac files, though llvm22's Linux archive does. llvm22 keeps its Linux files in a directory of their
+own; remill's are at `bin/` and `lib/`, where its RUNPATH contract puts them and where the pkg has the Mac's of
+the same names. A Linux host that builds a Mac program with remill takes the Mac's standalone archive
+(`fetch_product_tar.sh --platform macos-x86_64 remill <V> DIR`).
+
+- **How it is built.** `build/build-linux-container.sh` runs `build/build.sh --arch linux-x86_64` in the ubuntu
+  22.04 that `build/linux/` describes. The compiler is clang22 with `--no-default-config`, since its
+  `clang.cfg` is for Macs, and `-mcx16`; the runtime and unwinder are libgcc's (`build/linux-env.sh`).
+- **What it needs.** glibc 2.34, which is libcxx22's floor. Each image's RUNPATH is
+  `$ORIGIN/../../llvm22/x86_64-unknown-linux-gnu/lib:$ORIGIN/../../libcxx22/lib/x86_64-unknown-linux-gnu`, and it
+  needs no library but `libLLVM`, `libc++.so.1`, `libc++abi.so.1`, glibc's and libgcc_s.
+  `build/check-images-linux.sh` checks all of that, and that no image has a libc++ of its own and no file names a
+  directory of the build.
+- **What is the Mac's.** The semantics, the specs, the headers and the licences are the same bytes as the
+  pkg's: `build/package-linux.sh` compares them, and stops when one differs. The one exception is glog's
+  `export.h`, which CMake writes, with a comment that depends on its version.
+- **How a program uses it.** Compile with clang22 and `--no-default-config`, link with
+  `-fuse-ld=lld --ld-path=<clang22>/bin/ld.lld -rtlib=libgcc --unwindlib=libgcc -nostdlib++`, and configure with:
+
+      -Dremill_DIR=/usr/local/mavergreen/remill/lib/cmake/remill
+      -DLLVM_DIR=/usr/local/mavergreen/llvm22/x86_64-unknown-linux-gnu/lib/cmake/llvm
+
+  Name `LLVM_DIR`: a search of `/usr/local/mavergreen/llvm22` finds the Mac's config first. `find_package(remill)`
+  puts on whatever links `remill` libcxx22's headers in place of the compiler's, `-mcx16`, `-nostdlib++`, and both
+  of libcxx22's shared libraries by path (`build/remill-config-linux.cmake`); it finds libcxx22 as on a Mac. A
+  RUNPATH that reaches both products is the program's own job, as rpaths are there.
+
+`tests/test-linux-archive.sh` unpacks the archive at a new path beside llvm22 and libcxx22 and runs the tests
+there. The release workflow then has shipyard's clean Linux guest unpack it beside the published llvm22 and
+libcxx22, and run `tests/smoke-linux.sh`.
 
 ## Building the Mac slice on Linux
 
@@ -100,30 +142,24 @@ pinned 10.9 SDK:
 
 - `build/darwin-env.sh` takes clang22 and the SDK from shipyard's `cc-env.sh` on every host, and off a Mac
   has CMake cross-compile through shipyard's `MavericksToolchain.cmake`;
-- `build/build-sleigh.sh` first builds sleigh's spec compiler for the host, from the same sources with the
-  host's `cc` and `c++` (a deviation, below), to compile the specs. `SLEIGH_EXECUTABLE` names one
-  to use instead;
+- `build/build-sleigh.sh` first builds sleigh's spec compiler for the host, from the same sources, with clang22
+  and the static libc++ that shipyard's `fetch_host_libcxx.sh` builds, to compile the specs.
+  `SLEIGH_EXECUTABLE` names one to use instead;
 - clang22's own clang links the semantics, on every host (`patches/remill/0014-*`). llvm22's `llvm-link` is
   a Mac program, and clang22 22.1.8-mavericks.51's Linux archive has none;
 - `build/build-deps.sh` tells mbuild the target's OS and CPU, which it otherwise takes from the host.
   `patches/mbuild/0001-*` has it list files in one order on every host, since that order is the order of
   `libxed.a`.
 
-**Deviation: on Linux the host's own `cc` and `c++` build that spec compiler**, where the family's rule is
-clang22 with `fetch_host_libcxx.sh`. The compiler ships nowhere, and what it writes does not depend on what
-built it: all 6 `.sla` files that ship are the same bytes from g++ 15.2.0's on Linux Mint and clang22's on
-10.9. It is for the first release only: retired by shipyard's QUEUE 397, which moves this build to clang22
-with `fetch_host_libcxx.sh`, so that a runner's compiler cannot change what ships. It is written here, not
-under "Conformance deviations", because fleet refuses an entry there that no check reads.
-
 `build/stage-deps.sh` fixes the one line of the exported CMake configs that depends on the CMake version.
 Compare two stages with shipyard's `build-equivalence.sh`: Linux Mint's and 10.9's hold the same bytes in
 every file. The tests run on Linux too, up to the point where they would run a Mac program, and exit 77
-there. By default they test the Mac slice on every host; `linux-x86_64` is an argument. The release
-workflow (`.github/workflows/release.yml`) holds its Linux run to the 13 skips `tests/expected-skips-linux`
+there. By default they test the Mac slice on every host; `linux-x86_64`, the Linux archive's, is an argument. The release
+workflow (`.github/workflows/release.yml`) holds that run to the 15 skips `tests/expected-skips-linux`
 lists, then installs the package it built on Mac OS X 10.9 and runs 9 of those tests against it there:
 `smoke-mavericks`, `test-llvm-versions-agree`, `test-gaps`, `test-lifted-code`, `test-atomics`,
-`test-avx2-to-core2`, `test-consumer`, `test-relocated` and `test-x86-suite`. The other 4,
+`test-avx2-to-core2`, `test-consumer`, `test-relocated` and `test-x86-suite`. `test-linux-archive` and
+`smoke-linux` run in jobs of their own. The other 4,
 `test-darwin-slices`, `test-deps`, `test-sleigh` and `test-remill-build`, build from source, and no release
 runs their last steps, which run what they built: those run only when someone runs the suite on an x86_64 Mac.
 
@@ -136,6 +172,9 @@ passes one that did nothing. `tests/x86-suite/expected` names, with the reason, 
 that tests nothing on a CPU without some feature. Any other failure, an expected one that passes, a pass that
 tested nothing, and a missing test each fail the run.
 
+The release workflow runs the suite twice: on Mac OS X 10.9, with the Mac's remill, and on Linux, with the Linux
+archive's. Both lift with the same semantics.
+
 **CI runs no AArch64 code**, though lifted code can be compiled for it. LLVM leaves open what converting a NaN
 or a number out of range to an integer gives, and AArch64 gives another integer than x86. So the programs
 make each such conversion in the lifted tests do what AArch64's does (`patches/remill/0025-*`), and a
@@ -143,8 +182,8 @@ semantics that relies on x86's fails on x86 too.
 
 `tests/test-lifted-code.sh` checks what lifted instructions compile to: that PSHUFB, PAVGB, PAVGW, PMADDWD and
 PMADDUBSW, whose semantics compute on whole vectors (`patches/remill/0026-*`), become vector instructions, not
-code that takes one element at a time. It checks AArch64 code too where clang22 can make it, which the Mac's
-cannot, so no release does.
+code that takes one element at a time. It checks AArch64 code too where clang22 can make it: the Mac's cannot,
+and Linux's can, so the Linux archive's run must.
 
 `tests/test-atomics.sh` runs every instruction that a processor makes atomic on memory on two threads at once,
 over the same memory, lifted against lifted, against native and native against native. XADD and the CMPXCHG
@@ -155,15 +194,16 @@ included, which a lock that only the two take does not: XCHG, and with LOCK ADD,
 INC, DEC, NEG, NOT, BTS, BTR and BTC, read memory, compute and write it back between the two. For them the test
 takes such a lock, and runs no other access beside them.
 
-**CI does not check AVX.** The release workflow's 10.9 guest has SSE4 but no AVX, so a release checks the
-`amd64` semantics alone. The `amd64_avx` ones are checked only when someone runs the suite on an x86_64 Mac
-with AVX; on one without it, the test runs the others and exits 77. A test that asks CPUID for its feature,
+**AVX, AVX2, FMA, BMI and the like are checked on Linux alone, and only if the runner's CPU has them.** The
+release workflow's 10.9 guest has SSE4 but no AVX, so there the `amd64` semantics are checked and the `amd64_avx`
+ones are not. The Linux run checks both on a CPU with AVX; on one without it, the test runs the others and says
+so. A test that asks CPUID for its feature,
 as those of POPCNT, LZCNT, TZCNT and most of BMI do, tests nothing where the CPU does not report it. One that
 does not ask, of SSE4.2, MOVBE, MULX, AVX2 or FMA, tests nothing where the CPU refuses the instruction. The
 guest reports SSE4.2 and none of the rest, but may run MOVBE and MULX all the same, and then their tests must
 pass. `expected` lists them all.
 
-A test has to run to be lifted, which only a Mac can do. So on Linux `build/build-x86-tests.sh` builds the
+A test has to run to be lifted, and a Mac's only on a Mac. So for the Mac's remill, on Linux `build/build-x86-tests.sh` builds the
 programs that lift and compare, and the Mac lifts the tests with the semantics of the remill installed there
 and compiles the result. The programs carry the digests of the libraries and semantics they were built
 beside, and the test refuses any other remill. In the release workflow they are an artifact of their own,
@@ -212,4 +252,6 @@ that, and runs both layouts with the build trees out of reach.
 
 ## Conformance deviations
 
+- pin:build/linux/base-image: the digest of the ubuntu 22.04 the Linux archive is built in; Renovate moves it, and it ships with the next release instead of making one
+- unlinked:build/linux/base-image: Docker Hub publishes no notes for an ubuntu 22.04 digest; the pin names the image
 - standalone-install-name:*/libcxx22/lib/libc++abi.1.dylib: libcxx22 gives libc++abi the absolute install name of its installed copy, so that a process loads one libc++abi; the archive carries libcxx22's own bytes (revisit: with llvm22's deviation of the same name)

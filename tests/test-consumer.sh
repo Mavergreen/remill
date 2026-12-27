@@ -1,39 +1,62 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: sh tests/test-consumer.sh
+#   usage: sh tests/test-consumer.sh [x86_64|linux-x86_64]
 #          Uses the remill prefix REMILL_STAGE names (a build.sh stage, or remill as installed or
 #          unpacked) as another CMake project would, finding everything but llvm22 through its config
 #          alone. Small programs that link remill from find_package(remill), directly and through a
-#          static library, with cc-env.sh's flags and nothing else, must pass build/check-images.sh and
-#          share one libc++ with libLLVM.dylib when they run. Installed elsewhere, they must load
-#          semantics and Sleigh specs from the directory the config names or one relative to
-#          themselves, and say where they looked when they name none. The installed config must refuse
-#          an LLVM of another major, and a prefix with no libcxx22 unless REMILL_LIBCXX22_DIR names one.
+#          static library, with nothing but the compiler's own flags for the target (cc-env.sh's for a
+#          Mac), must pass build/check-images.sh, or check-images-linux.sh, and share one libc++ with
+#          LLVM's shared library when they run. Installed elsewhere, they must load semantics and Sleigh
+#          specs from the directory the config names or one relative to themselves, and say where they
+#          looked when they name none. The installed config must refuse an LLVM of another major, and a
+#          prefix with no libcxx22 unless REMILL_LIBCXX22_DIR names one.
 #          LLVM_PREFIX names the llvm22 to use (default: the one fetch-llvm22.sh prints), and
-#          LIBCXX22_PREFIX the libcxx22 (default: the one that llvm22 bundles).
-#          REMILL_STAGE defaults to the stage test-darwin-slices.sh leaves. With none there, or on any
-#          host but an x86_64 Mac, it exits 77.
+#          LIBCXX22_PREFIX the libcxx22 (default: the one that llvm22 bundles or, for linux-x86_64, the one
+#          beside it).
+#          REMILL_STAGE defaults to the stage test-darwin-slices.sh leaves for x86_64, the default, and
+#          test-remill-build.sh for linux-x86_64. With none there, or on a host that does not run the
+#          arch, it exits 77.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
-if [ "$(uname -s)" != Darwin ] || [ "$(sysctl -n hw.optional.arm64 2> /dev/null)" = 1 ]; then
-  echo "SKIP: only the x86_64 Mac slice is built against llvm22"; exit 77
-fi
+. "$ROOT/tests/lib/arch.sh"
+test_arch "$@"
+[ "$arch" != arm64 ] || { echo "usage: test-consumer.sh [x86_64|linux-x86_64]" >&2; exit 2; }
+[ "$runs" = yes ] || { echo "SKIP: $cannot"; exit 77; }
 tmp="${TMPDIR:-/tmp}"
 MB="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}"
-S="${REMILL_STAGE:-$MB/remill-darwin-x86_64/remill}"
-[ -f "$S/lib/cmake/remill/remillConfig.cmake" ] \
-  || { echo "SKIP: no remill in $S; tests/test-darwin-slices.sh builds it"; exit 77; }
-LLVM_PREFIX="${LLVM_PREFIX:-$(sh "$ROOT/build/fetch-llvm22.sh" --arch x86_64)}" || fail "no llvm22"
+case "$arch" in
+  x86_64) made="$MB/remill-darwin-x86_64/remill" by="test-darwin-slices.sh" ;;
+  *) made="$MB/remill-build-$arch/stage" by="test-remill-build.sh $arch" ;;
+esac
+S="${REMILL_STAGE:-$made}"
+[ -f "$S/lib/cmake/remill/remillConfig.cmake" ] || { echo "SKIP: no remill in $S; tests/$by builds it"; exit 77; }
+LLVM_PREFIX="${LLVM_PREFIX:-$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")}" || fail "no llvm22"
 
 T="$(mktemp -d "${tmp%/}/remill-consumer.XXXXXX")"
 T="$(cd "$T" && pwd -P)"
 trap 'rm -rf "$T"' EXIT
-arch=x86_64
 die() { fail "$*"; }
-. "$ROOT/build/darwin-env.sh"
 . "$ROOT/tests/lib/sibling-products.sh"
-LIBCXX22_PREFIX="${LIBCXX22_PREFIX:-$LLVM_PREFIX/deps/libcxx22}"
+if [ "$arch" = linux-x86_64 ]; then
+  . "$ROOT/build/linux-env.sh"
+  linux_env slice
+  LIBCXX22_PREFIX="$libcxx_dir"
+  # spec: build/remill-config-linux.cmake -- libc++, its headers and the flags that go with them are the
+  #       config's to add; these find the compiler's own runtime and linker, and no more.
+  # platform: clang22 links -lc++ by default and has none for Linux, so without -nostdlib++ CMake's own test
+  #           of the compiler stops at "ld.lld: error: unable to find library -lc++".
+  CFLAGS="--no-default-config --target=x86_64-unknown-linux-gnu" CXXFLAGS="$CFLAGS"
+  LDFLAGS="-fuse-ld=lld --ld-path=${CXX%/*}/ld.lld -rtlib=libgcc --unwindlib=libgcc -nostdlib++"
+  export CFLAGS CXXFLAGS LDFLAGS
+  gate="check-images-linux.sh --any-path --any-glibc"
+  rpaths='$ORIGIN/../../llvm22/x86_64-unknown-linux-gnu/lib;$ORIGIN/../../libcxx22/lib/x86_64-unknown-linux-gnu'
+else
+  . "$ROOT/build/darwin-env.sh"
+  LIBCXX22_PREFIX="${LIBCXX22_PREFIX:-$LLVM_PREFIX/deps/libcxx22}"
+  gate=check-images.sh
+  rpaths='@loader_path/../../llvm22/lib;@loader_path/../../libcxx22/lib'
+fi
 [ -d "$S/deps/libcxx22" ] || sibling_products "$S" "$LLVM_PREFIX" "$LIBCXX22_PREFIX"
 
 mkdir "$T/src"
@@ -98,7 +121,7 @@ P="$T/products/consumer"
 mkdir -p "$P"
 sibling_products "$P" "$LLVM_PREFIX" "$LIBCXX22_PREFIX"
 configure "$T/build" "$S" "$L" -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON \
-  "-DCMAKE_INSTALL_RPATH=@loader_path/../../llvm22/lib;@loader_path/../../libcxx22/lib" \
+  "-DCMAKE_INSTALL_RPATH=$rpaths" \
   || { cat "$T/out" >&2; fail "find_package(remill) failed"; }
 { nice -n 19 "$CMAKE" --build "$T/build" && "$CMAKE" --install "$T/build"; } > "$T/out" 2>&1 \
   || { cat "$T/out" >&2; fail "the consumer did not build"; }
@@ -114,7 +137,7 @@ ln -s "$S" "$T/products/remill"
 (cd / && "$P/bin/direct" ../../remill/share) || bad="$bad; direct does not take a share directory relative to itself"
 ! (cd / && "$P/bin/direct" '') > "$T/out" 2>&1 || bad="$bad; direct found semantics it was not told of"
 grep -qF "$P/share/remill/22/semantics" "$T/out" || { cat "$T/out" >&2; bad="$bad; direct does not say where it looked"; }
-sh "$ROOT/build/check-images.sh" "$P" || bad="$bad; the gate refused them"
+sh "$ROOT/build/"$gate "$P" || bad="$bad; the gate refused them"
 [ -z "$bad" ] || fail "consumers linked with default flags${bad}"
 
 mkdir "$T/llvm21"
@@ -130,4 +153,4 @@ says "REMILL_LIBCXX22_DIR"
 configure "$T/bvar" "$T/alone/remill" "$L" -DREMILL_LIBCXX22_DIR="$LIBCXX22_PREFIX" \
   || { cat "$T/out" >&2; fail "the config refused REMILL_LIBCXX22_DIR"; }
 
-echo "PASS: test-consumer"
+echo "PASS: test-consumer $arch"

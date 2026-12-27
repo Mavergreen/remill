@@ -1,0 +1,1 @@
+First release of Remill for Linux: an archive for x86_64 Linux with glibc 2.34 or newer, which needs the LLVM 22 and libc++ 22 archives beside it.

@@ -1,3 +1,4 @@
+tests/smoke-linux.sh runs the Linux archive's remill, which this job has not
 tests/smoke-mavericks.sh runs the installed remill
 tests/test-atomics.sh runs the Mac slice's remill-lift
 tests/test-avx2-to-core2.sh runs the Mac slice's remill-lift
@@ -6,6 +7,7 @@ tests/test-darwin-slices.sh runs the Mac slice's remill-lift, once it has checke
 tests/test-deps.sh runs a Mac program, once it has built one
 tests/test-gaps.sh runs the Mac slice's remill-lift
 tests/test-lifted-code.sh runs the Mac slice's remill-lift
+tests/test-linux-archive.sh runs the Linux archive's remill, which this job has not
 tests/test-llvm-versions-agree.sh runs the Mac slice's remill-lift, once the versions agree
 tests/test-relocated.sh runs the Mac artifacts
 tests/test-remill-build.sh runs the Mac slice's remill-lift, once it has built one

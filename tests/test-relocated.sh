@@ -84,21 +84,13 @@ lift() {  # LAYOUT PROGRAM ARCH BYTES OPCODE
     [ "$n" -eq 1 ] || { cat "$T/out/log" >&2; fail "$2 loads $n copies of $f from its layout, not 1"; }
   done
 }
+. "$ROOT/tests/lib/one-of-each-arch.sh"
 mkdir "$T/pkg/bin"
 ln -s ../remill/bin/remill-lift "$T/pkg/bin/remill-lift"
 ln -s "$A/bin/remill-lift" "$T/archive/link"
 for l in "$A $A/bin/remill-lift" "$A $T/archive/link" "$T/pkg $P/bin/remill-lift" "$T/pkg $T/pkg/bin/remill-lift"; do
   layout="${l%% *}" program="${l#* }"
-  # platform: XED decodes x86 and remill's own decoder aarch64; the others load Sleigh specs. A
-  #           lifted program counter's step is `add i64 %2, 3`, not an add of two registers.
-  lift "$layout" "$program" amd64 4801d8 'add i64 %[0-9]*, %'
-  lift "$layout" "$program" amd64_avx c5f458c2 'fadd'
-  lift "$layout" "$program" aarch64 2000028b 'add i64 %[0-9]*, %'
-  lift "$layout" "$program" aarch32 020081e0 'add i32 %[0-9]*, %'
-  lift "$layout" "$program" ppc 7c632214 'add i64 %[0-9]*, %'
-  for x in thumb2:8818 aarch64_sleigh:2000028b amd64_sleigh:4801d8 x86_sleigh:01d8 sparc32_sleigh:82004002; do
-    lift "$layout" "$program" "${x%:*}" "${x#*:}" 'add i[0-9]* %[0-9]*, %'
-  done
+  one_of_each_arch lift "$layout" "$program"
   echo "test-relocated: $program lifts"
 done
 

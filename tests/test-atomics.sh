@@ -15,7 +15,7 @@
 #          /usr/local/mavergreen/clang22/bin/clang++); its clang and llvm-objdump are used.
 #          The linux-x86_64 (ELF) variant: on a Linux Mint 27 x86_64 host, with IR that a Mac's remill-lift
 #          made of the same bytes, it printed "PASS: test-atomics (71 instructions, ...)", also when held
-#          to one CPU. UNVERIFIED: with a Linux remill-lift.
+#          to one CPU; and with a Linux remill-lift.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
