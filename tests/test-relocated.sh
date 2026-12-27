@@ -57,13 +57,30 @@ for c in cat 'test -e' 'ls -d'; do
   [ "$rc" -eq 137 ] || fail "the sandbox let '$c' of a build tree's file exit $rc, not be killed"
 done
 
-# platform: /tmp alone is a default at run time, in glog's log directory and libc++'s
-#           temp_directory_path(), and gflags_completions.h has /home/build in a comment, an example
-#           of its use.
+# platform: llvm-strings on the arm64 libLLVM.dylib from llvm22 22.1.8-mavericks.5 printed
+#           /var/tmp/ alone. Keep rejecting paths below it. gflags_completions.h has /home/build
+#           in an example.
+paths='/var/folders|mm-build|/Users/|/home/|/private/|/tmp/'
 for l in "$A" "$P"; do
-  LC_ALL=C grep -rlaE '/var/folders|mm-build|/Users/|/home/|/private/|/tmp/' "$l" \
-    | grep -vx "$l/include/gflags/gflags_completions.h" > "$T/out/named" || :
-  [ ! -s "$T/out/named" ] || { cat "$T/out/named" >&2; fail "these files name a build path"; }
+  rc=0
+  LC_ALL=C grep -rlaE "$paths" "$l" > "$T/out/named" || rc=$?
+  [ "$rc" -le 1 ] || fail "cannot scan $l for build paths"
+  while IFS= read -r file; do
+    case "$file" in
+      "$l/include/gflags/gflags_completions.h")
+        LC_ALL=C grep -E "$paths" "$file" > "$T/out/paths" || fail "cannot read $file"
+        [ "$(cat "$T/out/paths")" != " '/home/build/eng/bash/bash_completions.sh --tab_completion_columns \$COLUMNS' \\" ] || continue ;;
+      "$A/deps/llvm22/lib/libLLVM.dylib")
+        # platform: llvm-strings drops non-ASCII bytes. Match the complete NUL-delimited string.
+        PATHS="$paths" /usr/bin/perl -0ne '
+          next unless /$ENV{PATHS}/;
+          die "unexpected build path in $ARGV\n" unless $_ eq "/var/tmp/\0";
+          $seen++;
+          END { exit 1 unless $seen == 1 }
+        ' "$file" && continue ;;
+    esac
+    fail "$file names a build path"
+  done < "$T/out/named"
 done
 
 lift() {  # LAYOUT PROGRAM ARCH BYTES OPCODE
