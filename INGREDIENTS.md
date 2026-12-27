@@ -206,7 +206,8 @@ takes such a lock, and runs no other access beside them.
 **AVX, AVX2, FMA, BMI and the like are checked on Linux alone, and only if the runner's CPU has them.** The
 release workflow's 10.9 guest has SSE4 but no AVX, so there the `amd64` semantics are checked and the `amd64_avx`
 ones are not. The Linux run checks both on a CPU with AVX; on one without it, the test runs the others and says
-so. A test that asks CPUID for its feature,
+so. `tests/test-linux-archive.sh` then prints a `::warning::`, which GitHub shows on the run's page, naming each
+feature the CPU lacks and how many tests that left with nothing to do. A test that asks CPUID for its feature,
 as those of POPCNT, LZCNT, TZCNT and most of BMI do, tests nothing where the CPU does not report it. One that
 does not ask, of SSE4.2, MOVBE, MULX, AVX2 or FMA, tests nothing where the CPU refuses the instruction. The
 guest reports SSE4.2 and none of the rest, but may run MOVBE and MULX all the same, and then their tests must

@@ -18,6 +18,7 @@
 #          - a test asks CPUID whether to run its instruction, and EXPECTED does not say what for, or
 #            says so of one that does not ask;
 #          - there are not as many tests as EXPECTED says.
+#          Prints how many did what and, for each feature that this CPU lacks, how many tested nothing.
 #          EXPECTED's lines, in which ARCH may be `*` and NAME a shell pattern of whole names:
 #            tests ARCH NUMBER
 #            fails ARCH NAME REASON...
@@ -81,8 +82,7 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
     if (failed && !fails) finding(t " failed" why)
     else if (fails && !failed) finding(t (empty ? " tested nothing" : " passed") ", and was expected to fail")
     else if (failed) known++
-    else if (jumps) nothing++
-    else if (lacks != "" && empty) nothing++
+    else if (jumps || lacks != "" && empty) { nothing++; without[lacks]++ }
     else if (lacks ~ /^(AVX1[.]0|AVX2|FMA|F16C)$/ && !has("AVX1.0")) finding(t " tested something, though this CPU lacks " lacks)
     else if (empty) finding(t " tested nothing")
     else if (v["native_sigill"] + 0 > 0) finding(t " tested only some of its inputs")
@@ -94,6 +94,12 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
     else if (status != gtest_failed + 0) finding("the program exited with " status ", though " (gtest_failed ? "a" : "no") " test failed")
     if (want >= 0 && tests != want) finding(tests + 0 " tests ran, not " want)
     print "check-results: " arch ": " passed + 0 " tests passed, " known + 0 " failed as expected, " nothing + 0 " tested nothing for want of a CPU feature"
+    for (r = 1; r <= rules; r++) if (feature[r] in without) {
+      n = without[feature[r]]
+      list = list (list == "" ? "" : ", ") feature[r] " (" n (list != "" ? "" : n == 1 ? " test" : " tests") ")"
+      delete without[feature[r]]
+    }
+    if (list != "") print "check-results: " arch ": tested nothing for want of: " list
     if (unreported) print "check-results: " arch ": " unreported " of those that passed need a feature this CPU does not report, but has"
     exit bad > 0
   }'

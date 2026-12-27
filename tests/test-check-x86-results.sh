@@ -5,7 +5,7 @@
 #          say, whether or not the CPU ran an instruction it does not report, and refuses one with a
 #          failure or a fault they do not name, an expected failure that passed or is gone, a pass that
 #          tested nothing, an AVX test that ran without AVX, a missing test, or an exit status that its
-#          tests do not explain; and that it can read tests/x86-suite/expected and expected-linux, each of whose
+#          tests do not explain; that warn-untested.sh warns of what a CPU left untested; and that the first can read tests/x86-suite/expected and expected-linux, each of whose
 #          failures has a reason.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -57,6 +57,7 @@ refused() {  # RUN-SED LIST-SED MESSAGE FEATURE...
 }
 cp "$T/good" "$T/run"; cp "$T/expected" "$T/list"
 passes "1 tests passed, 1 failed as expected, 5 tested nothing"
+passes "amd64: tested nothing for want of: SSE4.2 (2 tests), POPCNT (1), BMI2 (1), AVX2 (1)"
 sed '/PCMPGTQ/s/native_sigill=128/native_sigill=0/; /PCMPGTQ/s/compared=0/compared=128/' "$T/good" > "$T/run"
 passes "4 tests passed, 1 failed as expected, 2 tested nothing" SSE4.2 POPCNT
 ran() { sed "/$1/s/native_sigill=128/native_sigill=0/; /$1/s/compared=0/compared=128/" "$T/good"; }
@@ -65,6 +66,22 @@ passes "2 tests passed, 1 failed as expected, 4 tested nothing"
 passes "1 of those that passed need a feature this CPU does not report, but has"
 ran VPMASK > "$T/run"
 passes "2 tests passed, 1 failed as expected, 4 tested nothing" AVX1.0
+
+warns() {  # WARNING LOG-LINE...
+  m=$1; shift
+  printf '%s\n' "$@" > "$T/log"
+  sh "$ROOT/tests/x86-suite/warn-untested.sh" "$T/log" > "$T/out" || fail "warn-untested.sh failed"
+  printf '%s' "$m" | cmp -s - "$T/out" || { cat "$T/out" >&2; fail "warn-untested.sh does not say '$m'"; }
+}
+cp "$T/good" "$T/run"
+check
+warns "::warning::The x86 suite did not check every instruction, for this CPU lacks some. amd64: SSE4.2 (2 tests), POPCNT (1), BMI2 (1), AVX2 (1).
+" "$(cat "$T/out")"
+warns "::warning::The x86 suite did not check every instruction, for this CPU lacks some. amd64: BMI2 (8 tests). amd64_avx: AVX2 (90 tests), FMA (12).
+" 'check-results: amd64: tested nothing for want of: BMI2 (8 tests)' 'check-results: amd64_avx: tested nothing for want of: AVX2 (90 tests), FMA (12)'
+warns "::warning::The x86 suite did not check every instruction, for this CPU lacks some. amd64: BMI2 (8 tests). amd64_avx: AVX (every test).
+" 'check-results: amd64: tested nothing for want of: BMI2 (8 tests)' 'SKIP: this CPU has no AVX, so the AVX tests did not run; the others passed'
+warns "" 'check-results: amd64: 3999 tests passed, 0 failed as expected, 0 tested nothing for want of a CPU feature' 'PASS: test-x86-suite linux-x86_64'
 
 refused '/ADD_2/s/failed=0/failed=1/' '' "ADD_2 failed"
 refused '/ADD_2/s/lifted_sigill=0/lifted_sigill=1/' '' "ADD_2 failed: an illegal instruction in its lifted code"

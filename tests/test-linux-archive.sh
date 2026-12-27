@@ -4,8 +4,9 @@
 #          Tests the Linux archive in REMILL_DIST, by default $MAVERICKS_BUILD_ROOT/remill-dist, as a user
 #          has it. Checks its layout, its manifest and that nothing in it is a test's, unpacks it at a new
 #          path beside llvm22 and libcxx22, and there runs build/check-images-linux.sh, smoke-linux.sh and,
-#          for linux-x86_64, each test that takes a remill; none may skip but for a CPU without AVX. Every
-#          library remill-lift loads must be of that layout or the system's.
+#          for linux-x86_64, each test that takes a remill; none may skip but for a CPU without AVX, and a
+#          "::warning::" names what the CPU left untested. Every library remill-lift loads must be of that
+#          layout or the system's.
 #          CLANG22 is as in test-gaps.sh (default: the clang22 components/clang22 pins). JOBS bounds
 #          parallelism. Exits 77 with no archive, or on any host but x86_64 Linux.
 set -eu
@@ -79,6 +80,7 @@ for t in test-llvm-versions-agree test-gaps test-lifted-code test-atomics test-a
   rc=0
   sh "$ROOT/tests/$t.sh" linux-x86_64 > "$T/log" 2>&1 || rc=$?
   cat "$T/log"
+  [ "$t" != test-x86-suite ] || sh "$ROOT/tests/x86-suite/warn-untested.sh" "$T/log" || fail "warn-untested.sh failed"
   case "$rc" in
     0) [ "$t" != test-lifted-code ] || grep -q "AArch64: yes" "$T/log" || fail "test-lifted-code.sh checked no AArch64 code" ;;
     77) grep -q '^SKIP: this CPU has no AVX' "$T/log" || fail "$t.sh skipped" ;;
