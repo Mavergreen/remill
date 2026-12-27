@@ -1,8 +1,8 @@
 # What tests/test-x86-suite.sh's tests do that is not a pass. check-results.sh says how a line reads, and refuses a run
 # that differs. A test that fails belongs here only with the reason; when remill is mended, its line must go.
 
-tests amd64 3946
-tests amd64_avx 5146
+tests amd64 3950
+tests amd64_avx 5150
 
 # A CPU without the feature refuses the instruction, and the test compares nothing. A guest told that it lacks one may run
 # it all the same, and then the test must pass.
@@ -11,6 +11,7 @@ needs SSE4.2 * PCMPGTQv128*
 needs SSE4.2 * MG_pcmpgtq_*
 needs MOVBE * MOVBE_*
 needs BMI2 * MULX*
+needs BMI2 * MG_mulx_*
 needs AVX2 amd64_avx VPBROADCAST*
 needs AVX2 amd64_avx VBROADCAST[BWDQI]*
 needs AVX2 amd64_avx VBROADCASTS[SD]v*v128_2

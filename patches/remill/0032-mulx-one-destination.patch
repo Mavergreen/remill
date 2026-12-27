@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mavergreen <mavergreen@invalid>
+Date: Sun, 27 Dec 2026 00:00:00 -0500
+Subject: [PATCH] Keep the high half of MULX's product when both destinations are one register
+
+MULX writes the two halves of its product to two registers. When both are
+the same one, the processor leaves the high half in it. remill wrote the
+low half last, and so left that.
+
+Measured on an i7-8700B, with the operands in registers and one in
+memory, each of 32 and 64 bits.
+---
+ lib/Arch/X86/Semantics/BINARY.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/lib/Arch/X86/Semantics/BINARY.cpp b/lib/Arch/X86/Semantics/BINARY.cpp
+index add39e5..7247040 100644
+--- a/lib/Arch/X86/Semantics/BINARY.cpp
++++ b/lib/Arch/X86/Semantics/BINARY.cpp
+@@ -284,8 +284,10 @@ DEF_SEM(MULX, D dst1, D dst2, const S2 src2) {
+ 
+   // In 64-bit, a 32-bit dest needs to zero-extend up to 64 bits because the
+   // write version of the reg will be the 64-bit version.
+-  WriteZExt(dst1, TruncTo<S2>(res_high));  // High N bits.
++  // The high bits go last: when both destinations are one register, the
++  // processor leaves those in it.
+   WriteZExt(dst2, TruncTo<S2>(res));  // Low N bits.
++  WriteZExt(dst1, TruncTo<S2>(res_high));  // High N bits.
+   return memory;
+ }
+ 

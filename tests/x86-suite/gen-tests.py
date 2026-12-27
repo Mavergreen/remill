@@ -153,6 +153,13 @@ def integers():
                      f'lea rsi, [rsp - 128] ; lea rdi, [rsp - 512] ; mov ecx, 5 ; {repeat}{op}{unit}')
 
 
+def multiplies():
+    """MULX with one register for both halves of the product, which keeps the high one."""
+    for size, a in (32, 'eax'), (64, 'rax'):
+        test(f'mulx_same_r{size}', INTS, f'mov rdx, ARG1_64 ; mov rcx, ARG2_64 ; mulx {a}, {a}, {RCX[size]}')
+        test(f'mulx_same_m{size}', INTS, f'push ARG2_64 ; mov rdx, ARG1_64 ; mulx {a}, {a}, {MEM[size]}')
+
+
 def exchanges():
     """Memory and a register, when the register is also the address or RSP the base, and two registers that overlap."""
     memory = 'push ARG2_64 ; mov rax, rsp'
@@ -507,6 +514,6 @@ def every_predicate():
 
 if __name__ == '__main__':
     print('/* Written by tests/x86-suite/gen-tests.py. */\n')
-    for section in (integers, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers, remainders,
-                    shifts_of_bytes, scalars, every_predicate):
+    for section in (integers, multiplies, exchanges, bit_tests, shifts, vectors, whole_vectors, to_integers,
+                    remainders, shifts_of_bytes, scalars, every_predicate):
         section()

@@ -1,8 +1,8 @@
 # What `expected` does not say, because these tests are there on Linux alone: upstream leaves them out for a Mac. On
 # Linux tests/test-x86-suite.sh reads this after `expected`, whose numbers of tests these replace.
 
-tests amd64 3995
-tests amd64_avx 5203
+tests amd64 3999
+tests amd64_avx 5207
 
 # Some of their inputs divide by zero or have a quotient too big for the register.
 faults * DIV*ax_*
