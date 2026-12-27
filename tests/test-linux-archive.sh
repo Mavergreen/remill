@@ -47,6 +47,11 @@ for r in "llvm22&gt;=$(cat "$ROOT/components/llvm22/version")" "libcxx22&gt;=$(c
   grep -qF "<string>$r</string>" "$S/mavergreen.plist" || { cat "$S/mavergreen.plist" >&2; fail "the manifest does not require $r"; }
 done
 
+rc=0
+LC_ALL=C grep -rlai recaulk "$S/bin" "$S/lib" > "$T/recaulk" || rc=$?
+[ "$rc" -eq 1 ] || { cat "$T/recaulk" >&2; fail "those hold Recaulk, which NOTICE says is in the Mac's alone"; }
+tr '\n' ' ' < "$S/NOTICE" | tr -s ' ' | grep -q "Recaulk.*In the Mac's remill-lift alone" || fail "NOTICE does not say whose Recaulk is"
+
 LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch linux-x86_64)" || fail "no llvm22"
 CLANG22="${CLANG22:-$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")/bin/clang++}" || fail "no clang22"
 REMILL_STAGE="$S"
