@@ -9,6 +9,8 @@
 #            faulted, and EXPECTED does not say that it fails;
 #          - the program did not exit with 1 for a failed test and 0 for none;
 #          - a test EXPECTED says fails passed, or is not there;
+#          - a test EXPECTED says faults did not, or its lifted code did not report an error for just as many of
+#            its inputs as the CPU faulted on;
 #          - a test tested nothing, or only some of its inputs, unless EXPECTED says that it needs a
 #            feature this CPU does not report, and nothing is what it tested;
 #          - a test ran though it needs AVX1.0, AVX2, FMA or F16C and this CPU does not report AVX1.0;
@@ -20,7 +22,9 @@
 #            tests ARCH NUMBER
 #            fails ARCH NAME REASON...
 #            needs FEATURE ARCH NAME        a CPU without it refuses the instruction
-#            asks FEATURE ARCH NAME         the test jumps over the instruction without it
+#            asks FEATURE ARCH NAME         the test jumps over the instruction without it; `-` for one that
+#                                           asks for nothing
+#            faults ARCH NAME               the CPU faults on some of its inputs
 # spec: mavericks-vm's docs/measured.md "What each cpu-isa level proves" -- under KVM a level is what the
 #       guest is told: `none` runs BMI, and `avx` runs AVX2, FMA and BMI. So an instruction whose feature is
 #       not reported may run, and then its test counts like any other. `none` faults on the AVX family.
@@ -31,7 +35,7 @@ shift 3
 grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v expected="$expected" '
   function finding(s) { print "check-results: " arch ": " s; bad++ }
   function pattern(p) { gsub(/[.]/, "[.]", p); gsub(/[*]/, ".*", p); return "^" p "$" }
-  function has(f) { return index(features, " " f " ") }
+  function has(f) { return f == "-" || index(features, " " f " ") }
   BEGIN {
     want = -1; status = ""
     while ((getline line < expected) > 0) {
@@ -39,6 +43,7 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
       if (n == 0 || w[1] ~ /^#/) continue
       if (w[1] == "tests" && n == 3) { if (w[2] == arch) want = w[3] + 0; continue }
       if (w[1] == "fails" && n > 3) { if (w[2] != arch && w[2] != "*") continue; k = "fails"; f = ""; p = w[3] }
+      else if (w[1] == "faults" && n == 3) { if (w[2] != arch && w[2] != "*") continue; k = "faults"; f = ""; p = w[3] }
       else if ((w[1] == "needs" || w[1] == "asks") && n == 4) {
         if (w[3] != arch && w[3] != "*") continue
         k = w[1]; f = w[2]; p = w[4]
@@ -51,18 +56,21 @@ grep -a '^COUNT \|^EXIT ' "$out" | awk -v arch="$arch" -v features=" $* " -v exp
   {
     split("", v)
     for (i = 3; i <= NF; i++) { split($i, kv, "="); v[kv[1]] = kv[2] }
-    t = $2; tests++; fails = 0; lacks = ""; jumps = 0; asked = 0
+    t = $2; tests++; fails = 0; lacks = ""; jumps = 0; asked = 0; faults = 0
     if (t in seen) finding(t " ran twice")
     seen[t] = 1
     for (r = 1; r <= rules; r++) if (t ~ re[r]) {
       used[r] = 1
       if (kind[r] == "fails") { fails = 1; continue }
+      if (kind[r] == "faults") { faults = 1; continue }
       if (kind[r] == "asks") asked = 1
       if (!has(feature[r])) { lacks = feature[r]; if (kind[r] == "asks") jumps = 1 }
     }
     why = ""
-    if (v["lifted_signal"] + v["lifted_error"] > 0) why = ": its lifted code faulted or stopped"
-    if (v["native_fault"] + 0 > 0) why = ": the CPU faulted"
+    alike = faults && v["native_fault"] + 0 == v["lifted_error"] + 0
+    if (faults && v["native_fault"] + 0 == 0) finding(t " did not fault, though the expected results say so")
+    if (v["lifted_signal"] + 0 > 0 || v["lifted_error"] + 0 > 0 && !alike) why = ": its lifted code faulted or stopped"
+    if (v["native_fault"] + 0 > 0 && !alike) why = ": the CPU faulted"
     if (v["lifted_sigill"] + 0 > 0) why = ": an illegal instruction in its lifted code"
     if (v["failed"] + 0 > 0) gtest_failed = 1
     failed = v["failed"] + 0 > 0 || why != ""

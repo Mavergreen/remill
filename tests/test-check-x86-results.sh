@@ -5,8 +5,8 @@
 #          say, whether or not the CPU ran an instruction it does not report, and refuses one with a
 #          failure or a fault they do not name, an expected failure that passed or is gone, a pass that
 #          tested nothing, an AVX test that ran without AVX, a missing test, or an exit status that its
-#          tests do not explain; and that it can read tests/x86-suite/expected, each of whose failures
-#          has a reason.
+#          tests do not explain; and that it can read tests/x86-suite/expected and expected-linux, each of whose
+#          failures has a reason.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -87,16 +87,35 @@ refused '/ADD_2/s/native_sigill=0/native_sigill=1/' '' "ADD_2 tested only some o
 refused '' /POPCNT/d "POPCNT_1 asks CPUID"
 refused '/POPCNT/s/0fa2//' '' "POPCNT_1 does not ask CPUID"
 refused '/POPCNT/p' '' "POPCNT_1 ran twice"
+faulted='/ADD_2/s/native_fault=0/native_fault=32/; /ADD_2/s/lifted_error=0/lifted_error=32/'
+sed "$faulted" "$T/good" > "$T/run"
+{ cat "$T/expected"; echo 'faults * ADD_2'; } > "$T/list"
+passes "1 tests passed, 1 failed as expected, 5 tested nothing"
+refused "$faulted" '' "ADD_2 failed: the CPU faulted"
+refused '/ADD_2/s/native_fault=0/native_fault=32/; /ADD_2/s/lifted_error=0/lifted_error=31/' '$a\
+faults * ADD_2
+' "ADD_2 failed: the CPU faulted"
+refused '' '$a\
+faults * ADD_2
+' "ADD_2 did not fault"
+refused "$faulted; /ADD_2/s/lifted_signal=0/lifted_signal=1/" '$a\
+faults * ADD_2
+' "ADD_2 failed: its lifted code faulted or stopped"
+sed '/ADD_2/s/4801f0/0fa2/' "$T/good" > "$T/run"
+{ cat "$T/expected"; echo 'asks - * ADD_2'; } > "$T/list"
+passes "1 tests passed, 1 failed as expected, 5 tested nothing"
+
 refused '' '/^tests/d' "do not say how many tests there are"
 refused '' 's/ divides by zero//' "cannot read this line of the expected results: fails * DIV_2"
 refused d '' "0 tests ran, not 7"
 
+cat "$ROOT/tests/x86-suite/expected" "$ROOT/tests/x86-suite/expected-linux" > "$T/both"
 while read -r kind a rest; do
   case "$kind" in
     ''|'#'*) ;;
-    tests|needs|asks) ;;
+    tests|needs|asks|faults) ;;
     fails) [ "$rest" != "${rest#* }" ] || fail "tests/x86-suite/expected gives no reason for: $rest" ;;
     *) fail "tests/x86-suite/expected: cannot read '$kind $a $rest'" ;;
   esac
-done < "$ROOT/tests/x86-suite/expected"
+done < "$T/both"
 echo "PASS: test-check-x86-results"
