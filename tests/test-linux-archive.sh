@@ -74,6 +74,22 @@ for l in libLLVM.so libc++.so.1 libc++abi.so.1; do
 done
 ! grep ' => ' "$T/loads" | grep -Ev " => (${S%/*}|/lib|/lib64|/usr/lib|/usr/lib64)/" >&2 || fail "remill-lift loads those from elsewhere"
 
+# spec: INGREDIENTS.md, Linux archive, requires the loaded LLVM to be the sibling file.
+soname="$(awk '/^[[:space:]]*libLLVM[.]so/ {print $1}' "$T/loads")"
+mkdir "$T/other"
+cp "$LLVM_PREFIX/lib/$soname" "$T/other/$soname"
+reject_fallback() {
+  rc=0
+  LD_LIBRARY_PATH="$T/other" "$S/bin/remill-lift" --arch amd64 --bytes 4801d8 \
+    --ir_out "$T/unexpected.ll" > "$T/log" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] && grep -q 'Install Mavergreen llvm22 beside remill' "$T/log" && [ ! -e "$T/unexpected.ll" ] \
+    || { cat "$T/log" >&2; fail "$1 sibling llvm22 did not stop the lift with a diagnostic (exit $rc)"; }
+}
+reject_fallback overridden
+mv "${S%/*}/llvm22" "$T/fallback"
+reject_fallback missing
+mv "$T/fallback" "${S%/*}/llvm22"
+
 [ -d "$MB/remill-linux-x86_64/src/remill/tests/X86" ] \
   || sh "$ROOT/build/fetch-upstreams.sh" "$MB/remill-linux-x86_64/src" || fail "fetch-upstreams.sh exited nonzero"
 for t in test-llvm-versions-agree test-gaps test-lifted-code test-atomics test-avx2-to-core2 test-consumer test-x86-suite; do

@@ -116,6 +116,9 @@ the same names. A Linux host that builds a Mac program with remill takes the Mac
   needs no library but `libLLVM`, `libc++.so.1`, `libc++abi.so.1`, glibc's and libgcc_s.
   `build/check-images-linux.sh` checks all of that, and that no image has a libc++ of its own and no file names a
   directory of the build.
+  At startup, `remill-lift` uses `/proc/self/exe` to locate the sibling llvm22 and checks that
+  the loaded LLVM is the same file as its `lib/libLLVM.so`. If the check fails, install llvm22
+  beside remill and remove any conflicting LLVM from `LD_LIBRARY_PATH`.
 - **What is the Mac's.** The semantics, the specs, the headers and the licences are the same bytes as the
   pkg's: `build/package-linux.sh` compares them, and stops when one differs. The one exception is glog's
   `export.h`, which CMake writes, with a comment that depends on its version.

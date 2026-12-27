@@ -1,0 +1,1 @@
+On Linux, remill-lift stops with a diagnostic if it finds a different LLVM in place of the sibling llvm22.
