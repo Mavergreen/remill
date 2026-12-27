@@ -4,15 +4,15 @@
 #          Default: x86_64 on every host; lib/arch.sh says which hosts skip which arch. A host that
 #          cannot run the arch builds and checks what needs no run, then exits 77.
 #          Builds XED, gflags, glog and sleigh, then remill against LLVM_PREFIX (an installed LLVM 22
-#          with every target; for a Mac arch, by default the llvm22 build/fetch-llvm22.sh prints), and checks
-#          what it installs. Then runs test-llvm-versions-agree.sh
-#          against that build. JOBS (default 2) bounds the builds' parallelism.
+#          with every target; by default the llvm22 build/fetch-llvm22.sh prints), and checks what it
+#          installs. Then runs test-llvm-versions-agree.sh against that build. JOBS (default 2) bounds
+#          the builds' parallelism.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
-if [ -z "${LLVM_PREFIX:-}" ] && [ "$arch" != linux-x86_64 ]; then
+if [ -z "${LLVM_PREFIX:-}" ]; then
   LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
 fi
 [ -f "${LLVM_PREFIX:-}/lib/cmake/llvm/LLVMConfig.cmake" ] || fail "LLVM_PREFIX must name an installed LLVM 22 with every target"

@@ -1,15 +1,17 @@
 #!/bin/sh
 # platform: host-agnostic
-#   usage: [CC=cc] [CXX=c++] [PYTHON3=python3] [SLEIGH_EXECUTABLE=FILE] sh build/check-host.sh
+#   usage: [PYTHON3=python3] [SLEIGH_EXECUTABLE=FILE] sh build/check-host.sh
 #          Exits 1, naming everything this host lacks that build.sh runs and does not fetch. Reads
-#          nothing but PATH and the host's names. cc and c++ are for the spec compiler a Linux host
-#          builds for itself, so one that SLEIGH_EXECUTABLE names makes them unneeded. clang22 has
-#          no Linux archive but x86_64's.
+#          nothing but PATH and the host's names. cc and c++ compile nothing: their packages bring the
+#          crt files, libgcc and libstdc++ that clang22 links with when it makes the spec compiler a
+#          Linux host builds for itself, and its libc++ (shipyard's fetch_host_libcxx.sh). One that
+#          SLEIGH_EXECUTABLE names makes them unneeded. clang22 has no Linux archive but x86_64's.
 #          The list is what `strace -f -e trace=execve sh build/build.sh --arch x86_64` ran on Linux Mint
-#          27 with every cache empty, less sh, coreutils and what cc and c++ run; getconf counts CPUs when
-#          JOBS does not. It ran no make, git, ar or ranlib. Mac OS X 10.9 has all that a Mac needs here but shipyard, ninja and python-315: for
-#          each of the others `pkgutil --file-info` names a package of the system, and `otool -L` no
-#          libxcselect.dylib, which the stubs for the Command Line Tools load.
+#          27 with every cache empty, less sh, coreutils and lsb_release, which ran once and is not needed;
+#          getconf counts CPUs when JOBS does not. It ran no cc, c++, make, git, ar or ranlib. Mac OS X
+#          10.9 has all that a Mac needs here but shipyard, ninja and python-315: for each of the others
+#          `pkgutil --file-info` names a package of the system, and `otool -L` no libxcselect.dylib,
+#          which the stubs for the Command Line Tools load.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 missing=
@@ -27,8 +29,8 @@ case "$(uname -s)" in
     need cmake
     need xz "tar runs it for the SDK; a Mac's reads .xz itself"
     if [ -z "${SLEIGH_EXECUTABLE:-}" ]; then
-      need "${CC:-cc}" "this host's C compiler"
-      need "${CXX:-c++}" "this host's C++ compiler"
+      need cc "this host's C compiler, for the files clang22 links with"
+      need c++ "this host's C++ compiler, for the files clang22 links with"
     fi
     cpu="$(uname -m)"
     [ "$cpu" = x86_64 ] || lacks "a Linux host with a $cpu CPU is not supported, only x86_64" ;;

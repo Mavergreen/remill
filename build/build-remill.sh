@@ -8,11 +8,14 @@
 #          stage-deps.sh adds. STAGE works wherever it is moved, given llvm22 and libcxx22.
 #          Replaces STAGE, which must be empty or an earlier stage, and builds in STAGE.build, recreated
 #          on each run. CLANG22 names the clang++ that compiles the semantics (default: the clang22
-#          components/clang22 pins for x86_64 and arm64, /usr/local/mavergreen/clang22/bin/clang++ for
-#          linux-x86_64); JOBS bounds parallelism (default: every CPU).
+#          components/clang22 pins); JOBS bounds parallelism (default: every CPU).
 #          For x86_64 and arm64, LLVM_PREFIX is fetch-llvm22.sh's: its LLVMConfig.cmake makes remill link
 #          libLLVM.dylib, and every image links the libcxx22 it bundles, finds both in remill's own
 #          deps/ or as siblings of its prefix, and must pass check-images.sh.
+#          For linux-x86_64 it is fetch-llvm22.sh's too, with libLLVM.so, and libcxx22 is a second product
+#          beside llvm22. Every image finds both as siblings of its prefix, and must pass
+#          check-images-linux.sh, whatever glibc this host links it for: package-linux.sh, which packages
+#          what ships, holds that to the floor. remill's CMake config also gets remill-config-linux.cmake.
 set -eu
 usage() { echo "usage: build-remill.sh --arch x86_64|arm64|linux-x86_64 SRC DEPS STAGE" >&2; exit 2; }
 die() { echo "build-remill: $*" >&2; exit 1; }
@@ -38,16 +41,12 @@ B="$STAGE.build"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 
 if [ "$arch" = linux-x86_64 ]; then
-  CC="${CC:-cc}"
-  CXX="${CXX:-c++}"
-  AR="${AR:-ar}"
-  RANLIB="${RANLIB:-ranlib}"
-  export CC CXX
-  CLANG22="${CLANG22:-/usr/local/mavergreen/clang22/bin/clang++}"
-  CMAKE="$(command -v shipyard-cmake || command -v cmake)" || die "no cmake on PATH"
-  CMAKE_GENERATOR=Ninja # as darwin-env.sh has it, so no build needs make
-  export CMAKE_GENERATOR
-  set --
+  . "$ROOT/build/linux-env.sh"
+  linux_env slice
+  CLANG22="${CLANG22:-$CXX}"
+  # spec: build/check-images-linux.sh -- llvm22 and libcxx22 are siblings of remill's prefix, and these
+  #       two, in this order, are all an image looks in.
+  rpaths='$ORIGIN/../../llvm22/x86_64-unknown-linux-gnu/lib;$ORIGIN/../../libcxx22/lib/x86_64-unknown-linux-gnu'
 else
   . "$ROOT/build/darwin-env.sh"
   CLANG22="${CLANG22:-$CXX}"
@@ -62,8 +61,6 @@ else
   #       /usr/local/mavergreen; and no image names the build machine's paths.
   rpaths="@loader_path/../deps/llvm22/lib;@loader_path/../deps/libcxx22/lib"
   rpaths="$rpaths;@loader_path/../../llvm22/lib;@loader_path/../../libcxx22/lib"
-  set -- "-DCMAKE_INSTALL_RPATH=$rpaths" \
-    -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 fi
 [ -x "$CLANG22" ] || die "CLANG22=$CLANG22 is not executable"
 
@@ -71,7 +68,7 @@ fi
 rm -rf "$STAGE" "$B"
 mkdir "$STAGE" "$B"
 . "$ROOT/build/path-maps.sh"
-map_paths "$SRC" "$B" "$DEPS" "$(cd "$LLVM_PREFIX" && pwd)"
+map_paths "$SRC" "$B" "$DEPS" "$(cd "$LLVM_PREFIX" && pwd)" ${libcxx_dir:+"$libcxx_dir"}
 
 # spec: patches/remill/0015-version-without-git.patch -- given its version, remill does not ask git.
 version="$(sed -n 's/^REF=//p' "$ROOT/components/remill/version")"
@@ -89,7 +86,8 @@ version="$(sed -n 's/^REF=//p' "$ROOT/components/remill/version")"
   -DREMILL_FETCH_SLEIGH=OFF \
   -DREMILL_ENABLE_TESTING=OFF \
   -DREMILL_VERSION="$version" \
-  "$@"
+  "-DCMAKE_INSTALL_RPATH=$rpaths" \
+  -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON
 "$CMAKE" --build "$B" --parallel "$JOBS"
 "$CMAKE" --install "$B"
 
@@ -99,4 +97,9 @@ major="$(sed -n 's/^set(LLVM_VERSION_MAJOR \([0-9]*\))$/\1/p' "$LLVM_DIR/LLVMCon
 ln -sf "remill-lift-$major" "$STAGE/bin/remill-lift"
 sh "$ROOT/build/stage-deps.sh" "$SRC" "$DEPS" "$STAGE"
 
-[ "$arch" = linux-x86_64 ] || sh "$ROOT/build/check-images.sh" "$STAGE"
+if [ "$arch" = linux-x86_64 ]; then
+  cat "$ROOT/build/remill-config-linux.cmake" >> "$STAGE/lib/cmake/remill/remillConfig.cmake"
+  sh "$ROOT/build/check-images-linux.sh" --any-glibc "$STAGE"
+else
+  sh "$ROOT/build/check-images.sh" "$STAGE"
+fi

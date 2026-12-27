@@ -31,15 +31,20 @@ rm -rf "$W/prefix" "$W/prefix.build" "$W/probe"
 mkdir -p "$W/probe/bin"
 
 sh "$ROOT/build/fetch-upstreams.sh" "$W/src" || fail "fetch-upstreams.sh exited nonzero"
-if [ "$arch" != linux-x86_64 ]; then
-  # platform: fetch_clang22.sh checks a clang22 in its per-user cache against its release on every
-  #           call, over the network; one CLANG22_INSTALLED names is not.
-  . "$ROOT/build/msc.sh"
-  CLANG22_INSTALLED="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
-  export CLANG22_INSTALLED
+# platform: fetch_clang22.sh checks a clang22 in its per-user cache against its release on every call,
+#           over the network; one CLANG22_INSTALLED names is not. What else linux-env.sh fetches is
+#           cached and not checked again.
+. "$ROOT/build/msc.sh"
+CLANG22_INSTALLED="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
+export CLANG22_INSTALLED
+if [ "$arch" = linux-x86_64 ]; then
+  LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
+  export LLVM_PREFIX
+elif [ "$os" = Linux ]; then
+  sh "$SHIPYARD/fetch_host_libcxx.sh" "$ROOT/components/clang22" "$CLANG22_INSTALLED" > /dev/null || fail "no libc++ for this host"
 fi
 
-real="$(command -v shipyard-cmake || command -v cmake)" || fail "no cmake on PATH"
+real="$(command -v shipyard-cmake)" || fail "no shipyard-cmake on PATH"
 cat > "$W/probe/bin/shipyard-cmake" <<EOF
 #!/bin/sh
 if [ "\$1" = --build ]; then : > "$W/probe/configured"; exit 1; fi
@@ -58,9 +63,8 @@ if [ "$runs" = yes ]; then
   configures sleigh
 else
   configures host-sleigh.build/sleigh
-  # platform: a Mac's own compiler is clang22's, too; a Linux host cannot run what the target's
-  #           flags would make.
-  [ "$os" = Darwin ] || ! grep -q '^CMAKE_CXX_COMPILER:.*clang22\|^CMAKE_CXX_FLAGS:.*apple' "$W/prefix.build/host-sleigh.build/sleigh/CMakeCache.txt" \
+  # platform: a Linux host cannot run what the target's flags would make.
+  [ "$os" = Darwin ] || grep -q '^CMAKE_CXX_FLAGS:.*--target=x86_64-unknown-linux-gnu ' "$W/prefix.build/host-sleigh.build/sleigh/CMakeCache.txt" \
     || fail "the host's spec compiler is configured for $arch"
 fi
 printf '#!/bin/sh\nexit 1\n' > "$W/probe/bin/named-sleigh"

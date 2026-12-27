@@ -5,9 +5,10 @@
 #          the libraries, their CMake config, the spec compiler and the compiled specs, plus the PPC
 #          e200 spec that remill's patches add. Builds in PREFIX.build, recreated on each run. JOBS
 #          bounds parallelism (default: every CPU). When this host does not run ARCH, a spec compiler
-#          that it does run is first built from SRC, in PREFIX.build/host-sleigh, with this host's own
-#          compiler; SLEIGH_EXECUTABLE names one to use instead. --compiler-only builds and installs
-#          the spec compiler and nothing else.
+#          that it does run is first built from SRC, in PREFIX.build/host-sleigh; SLEIGH_EXECUTABLE names
+#          one to use instead. --compiler-only builds and installs the spec compiler and nothing else,
+#          on Linux with linux-env.sh's libc++ for a tool, so it needs no libcxx22. Without it,
+#          linux-x86_64 takes LLVM_PREFIX or LIBCXX22_PREFIX, as build-deps.sh does.
 set -eu
 usage() { echo "usage: build-sleigh.sh --arch x86_64|arm64|linux-x86_64 [--compiler-only] SRC PREFIX" >&2; exit 2; }
 die() { echo "build-sleigh: $*" >&2; exit 1; }
@@ -55,21 +56,15 @@ if [ -n "$cross" ]; then
 fi
 
 if [ "$arch" = linux-x86_64 ]; then
-  CC="${CC:-cc}"
-  CXX="${CXX:-c++}"
-  AR="${AR:-ar}"
-  RANLIB="${RANLIB:-ranlib}"
-  CFLAGS="${CFLAGS:-} -fPIC"
-  CXXFLAGS="${CXXFLAGS:-} -fPIC"
-  export CC CXX CFLAGS CXXFLAGS
-  CMAKE="$(command -v shipyard-cmake || command -v cmake)" || die "no cmake on PATH"
-  CMAKE_GENERATOR=Ninja # as darwin-env.sh has it, so no build needs make
-  export CMAKE_GENERATOR
+  . "$ROOT/build/linux-env.sh"
+  if [ "$compiler_only" = ON ]; then linux_env tool; else linux_env slice; fi
+  # spec: build/stage-deps.sh -- the spec compiler built here runs here, to compile the specs, and does not ship.
+  LDFLAGS="$LDFLAGS $libcxx_rpath"
 else
   . "$ROOT/build/darwin-env.sh"
 fi
 . "$ROOT/build/path-maps.sh"
-map_paths "$SRC" "$B" "$PREFIX"
+map_paths "$SRC" "$B" "$PREFIX" ${libcxx_dir:+"$libcxx_dir"}
 
 specs=ON
 [ "$compiler_only" = OFF ] || specs=OFF

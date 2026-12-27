@@ -3,7 +3,8 @@
 #   usage: sh build/build-deps.sh --arch x86_64|arm64|linux-x86_64 SRC PREFIX
 #          Builds static XED, gflags and glog from SRC (fetch-upstreams.sh's tree) into PREFIX,
 #          with their CMake configs. Builds in PREFIX.build, recreated on each run. PYTHON3 names
-#          the Python that runs XED's build; JOBS bounds parallelism (default: every CPU).
+#          the Python that runs XED's build; JOBS bounds parallelism (default: every CPU). For
+#          linux-x86_64, LLVM_PREFIX or LIBCXX22_PREFIX leads to the libc++ (linux-env.sh).
 set -eu
 usage() { echo "usage: build-deps.sh --arch x86_64|arm64|linux-x86_64 SRC PREFIX" >&2; exit 2; }
 die() { echo "build-deps: $*" >&2; exit 1; }
@@ -25,21 +26,13 @@ mkdir -p "$B"
 JOBS="${JOBS:-$(getconf _NPROCESSORS_ONLN)}"
 
 if [ "$arch" = linux-x86_64 ]; then
-  CC="${CC:-cc}"
-  CXX="${CXX:-c++}"
-  AR="${AR:-ar}"
-  RANLIB="${RANLIB:-ranlib}"
-  CFLAGS="${CFLAGS:-} -fPIC"
-  CXXFLAGS="${CXXFLAGS:-} -fPIC"
-  export CC CXX CFLAGS CXXFLAGS
-  CMAKE="$(command -v shipyard-cmake || command -v cmake)" || die "no cmake on PATH"
-  CMAKE_GENERATOR=Ninja # as darwin-env.sh has it, so no build needs make
-  export CMAKE_GENERATOR
+  . "$ROOT/build/linux-env.sh"
+  linux_env slice
 else
   . "$ROOT/build/darwin-env.sh"
 fi
 . "$ROOT/build/path-maps.sh"
-map_paths "$SRC" "$B" "$PREFIX"
+map_paths "$SRC" "$B" "$PREFIX" ${libcxx_dir:+"$libcxx_dir"}
 
 cmake_dep() {  # NAME [-D...]
   name=$1; shift

@@ -10,6 +10,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
+if [ "$arch" = linux-x86_64 ] && [ -z "${LLVM_PREFIX:-}" ]; then
+  LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
+  export LLVM_PREFIX
+fi
 
 tmp="${TMPDIR:-/tmp}"
 W="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}/remill-sleigh-$arch"
@@ -98,14 +102,19 @@ int main() {
   return 0;
 }
 EOF
-cmake="$(command -v shipyard-cmake || command -v cmake)"
 (
   # platform: a shell ignores set -e in a command left of ||.
   die() { echo "$*" >&2; exit 1; }
-  [ "$arch" = linux-x86_64 ] || . "$ROOT/build/darwin-env.sh"
-  "$cmake" -S "$W/probe" -B "$W/probe/b" -DCMAKE_PREFIX_PATH="$W/prefix" \
+  if [ "$arch" = linux-x86_64 ]; then
+    . "$ROOT/build/linux-env.sh"
+    linux_env slice
+    LDFLAGS="$LDFLAGS $libcxx_rpath"
+  else
+    . "$ROOT/build/darwin-env.sh"
+  fi
+  "$CMAKE" -S "$W/probe" -B "$W/probe/b" -DCMAKE_PREFIX_PATH="$W/prefix" \
     -DCMAKE_FIND_USE_PACKAGE_REGISTRY=OFF > "$W/probe/configure.log" &&
-  "$cmake" --build "$W/probe/b" > "$W/probe/build.log"
+  "$CMAKE" --build "$W/probe/b" > "$W/probe/build.log"
 ) || { cat "$W/probe"/*.log >&2 || :; fail "the probe did not build"; }
 grep -q "^sleigh_DIR:[A-Z]*=$W/prefix/" "$W/probe/b/CMakeCache.txt" || fail "sleigh was not found in the built prefix"
 if [ "$arch" != linux-x86_64 ]; then

@@ -8,7 +8,8 @@
 #          bounds parallelism (default: every CPU). Refuses an arch llvm22 has no release for.
 #          Needs the shipyard, cmake, ninja and clang22 products and, on Mac OS X 10.9, python-315. On
 #          Linux it needs shipyard, whose scripts fetch clang22 and the SDK, and the host's own cmake,
-#          ninja, python3, cc and c++, the last two for a spec compiler that runs there. check-host.sh
+#          ninja, python3, and cc and c++, for the C library's and libgcc's files that clang22 links
+#          what runs there with. What ships for Linux is built in build-linux-container.sh. check-host.sh
 #          lists the smaller tools, and stops at once, naming everything missing.
 #          remill-lift finds llvm22 and libcxx22 beside STAGE, as they are when installed.
 set -eu

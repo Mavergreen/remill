@@ -1,10 +1,9 @@
 #!/bin/sh
 # platform: host-agnostic
 #   usage: sh tests/test-llvm-versions-agree.sh [x86_64|arm64|linux-x86_64]
-#          Checks that the LLVM remill links (LLVM_PREFIX; for a Mac arch, by default the llvm22
+#          Checks that the LLVM remill links (LLVM_PREFIX; by default the llvm22
 #          build/fetch-llvm22.sh prints) and the clang that compiles its semantics
-#          (CLANG22; for a Mac arch, by default the clang22 build-remill.sh takes, else
-#          /usr/local/mavergreen/clang22/bin/clang++) are the same major.minor.
+#          (CLANG22; by default the clang22 build-remill.sh takes) are the same major.minor.
 #          Then checks that remill-lift refuses semantics written by a different LLVM major. It uses
 #          the build-remill.sh stage REMILL_STAGE names, by default the one test-remill-build.sh
 #          leaves for the arch (default: x86_64); with no stage there, that half exits 77.
@@ -16,16 +15,15 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
 . "$ROOT/tests/lib/arch.sh"
 test_arch "$@"
-if [ -z "${LLVM_PREFIX:-}" ] && [ "$arch" != linux-x86_64 ]; then
+if [ -z "${LLVM_PREFIX:-}" ]; then
   LLVM_PREFIX="$(sh "$ROOT/build/fetch-llvm22.sh" --arch "$arch")" || fail "no llvm22 for $arch"
 fi
 config="${LLVM_PREFIX:-}/lib/cmake/llvm/LLVMConfig.cmake"
 [ -f "$config" ] || fail "LLVM_PREFIX must name an installed LLVM 22 with every target"
-if [ -z "${CLANG22:-}" ] && [ "$arch" != linux-x86_64 ]; then
+if [ -z "${CLANG22:-}" ]; then
   . "$ROOT/build/msc.sh"
   CLANG22="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")/bin/clang++" || fail "no clang22"
 fi
-CLANG22="${CLANG22:-/usr/local/mavergreen/clang22/bin/clang++}"
 
 lv="$(sed -n 's/^set(LLVM_PACKAGE_VERSION \([0-9.]*\))$/\1/p' "$config")"
 [ -n "$lv" ] || fail "$config names no LLVM version"

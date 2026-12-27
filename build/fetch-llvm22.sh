@@ -5,7 +5,10 @@
 #          LLVM_PREFIX: its standalone archive, verified against that release's SHA256SUMS and unpacked,
 #          never installed, at $MAVERICKS_BUILD_ROOT/remill-llvm22-<arch>/llvm22. The archive bundles
 #          the libcxx22 it was built against at deps/libcxx22. A tree already there is reused while it
-#          still matches. Refuses an arch llvm22 has no release for.
+#          still matches. Refuses an arch remill has no llvm22 for.
+#          For linux-x86_64 the archive is llvm22's Linux one, whose LLVM for Linux is the prefix this
+#          prints, .../llvm22/x86_64-unknown-linux-gnu. It bundles no libcxx22, so libcxx22's own Linux
+#          archive, of the release components/clang22/version pins, is put beside llvm22, as installed.
 set -eu
 usage() { echo "usage: fetch-llvm22.sh --arch x86_64|arm64|linux-x86_64" >&2; exit 2; }
 die() { echo "fetch-llvm22: $*" >&2; exit 1; }
@@ -13,7 +16,8 @@ die() { echo "fetch-llvm22: $*" >&2; exit 1; }
 arch=$2
 case "$arch" in
   x86_64) platform=macos-x86_64 ;;
-  arm64|linux-x86_64) die "llvm22 has no $arch release yet, so remill cannot be built for $arch" ;;
+  linux-x86_64) platform=$arch ;;
+  arm64) die "remill takes no $arch llvm22 yet, so it cannot be built for $arch" ;;
   *) usage ;;
 esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,9 +25,18 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 tmp="${TMPDIR:-/tmp}"
 B="${MAVERICKS_BUILD_ROOT:-${tmp%/}/mm-build}"
 version="$(cat "$ROOT/components/llvm22/version")"
-prefix="$(sh "$SHIPYARD/fetch_product_tar.sh" --platform "$platform" llvm22 "$version" \
-  "$B/remill-llvm22-$arch/llvm22" | tail -n 1)"
 # platform: a pipeline's status is its last command's, so a failed fetch does not show in it.
+fetch() { sh "$SHIPYARD/fetch_product_tar.sh" --platform "$platform" "$1" "$2" "$B/remill-llvm22-$arch/$1" | tail -n 1; }
+prefix="$(fetch llvm22 "$version")"
+if [ "$arch" = linux-x86_64 ]; then
+  t=x86_64-unknown-linux-gnu
+  [ -n "$prefix" ] && [ -f "$prefix/$t/lib/cmake/llvm/LLVMConfig.cmake" ] || die "no llvm22 $version for $arch"
+  cxx="$(cat "$ROOT/components/clang22/version")"
+  libcxx="$(fetch libcxx22 "$cxx")"
+  [ -n "$libcxx" ] && [ -f "$libcxx/lib/$t/libc++.so.1" ] || die "no libcxx22 $cxx for $arch"
+  printf '%s\n' "$prefix/$t"
+  exit 0
+fi
 [ -n "$prefix" ] && [ -f "$prefix/lib/cmake/llvm/LLVMConfig.cmake" ] || die "no llvm22 $version for $arch"
 [ -f "$prefix/deps/libcxx22/lib/libc++.1.dylib" ] || die "llvm22 $version bundles no deps/libcxx22/lib/libc++.1.dylib"
 printf '%s\n' "$prefix"

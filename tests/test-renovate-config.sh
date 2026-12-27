@@ -168,6 +168,16 @@ for my $f (glob "$root/components/*/version") {
   $tracked{$r} or fail("$r: this test knows no manager for it");
 }
 
+# What the Linux archive is built in: ubuntu 22.04's digest moves, and the release never does.
+{
+  my $f = 'build/linux/base-image';
+  my ($m, $g, $dep) = extract($f);
+  $m->{datasourceTemplate} eq 'docker' or fail("$f: not docker");
+  "$dep:$g->{currentValue}\@$g->{currentDigest}" eq bare($f) or fail("$f: took $dep:$g->{currentValue}\@$g->{currentDigest}");
+  my @r = grep { grep { $_ eq $f } @{ $_->{matchFileNames} || [] } } @rules;
+  @r == 1 && ($r[0]{allowedVersions} || '') eq '/^22\\.04$/' or fail("$f: no rule keeps it on 22.04");
+}
+
 # No managed pin needs holding back from the family's automerge.
 for my $r (@rules) {
   exists $r->{automerge} and fail('a packageRule sets automerge');

@@ -107,9 +107,30 @@
       "depNameTemplate": "Mavergreen/ninja",
       "datasourceTemplate": "github-releases",
       "versioningTemplate": "regex:^(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-mavericks\\.(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "What the Linux archive is built in: its digest only (see packageRules).",
+      "managerFilePatterns": [
+        "/^build/linux/base-image$/"
+      ],
+      "matchStrings": [
+        "^(?<depName>[^:\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]+)\\s*$"
+      ],
+      "datasourceTemplate": "docker"
     }
   ],
   "packageRules": [
+    {
+      "description": "The Linux archive is built in ubuntu 22.04, and takes its new digests only: a newer ubuntu's glibc would raise what the archive needs above 2.34.",
+      "matchFileNames": [
+        "build/linux/base-image"
+      ],
+      "matchDepNames": [
+        "ubuntu"
+      ],
+      "allowedVersions": "/^22\\.04$/"
+    },
     {
       "description": "UPSTREAM_VERSION and components/remill/version name one release and move in one PR; tests/test-renovate-config.sh fails it if they disagree.",
       "matchDepNames": [

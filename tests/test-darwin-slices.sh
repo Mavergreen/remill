@@ -2,9 +2,9 @@
 # platform: host-agnostic
 #   usage: sh tests/test-darwin-slices.sh [x86_64|arm64]
 #          Default: x86_64. Checks that build/fetch-llvm22.sh refuses an archive its release's
-#          SHA256SUMS does not vouch for, and that it and build/build.sh refuse at once the arches
-#          llvm22 has no release for. Then builds the darwin slice with build/build.sh, from nothing,
-#          into $MAVERICKS_BUILD_ROOT/remill-darwin-<arch>/remill, and checks what it installs: the
+#          SHA256SUMS does not vouch for, and that it and build/build.sh refuse arm64 at once.
+#          Then builds the darwin slice with build/build.sh, from nothing, into
+#          $MAVERICKS_BUILD_ROOT/remill-darwin-<arch>/remill, and checks what it installs: the
 #          llvm22 pin, the arch's minos and SDK, one C++ runtime (build/check-images.sh), rpaths that
 #          resolve with llvm22 and libcxx22 beside remill, and that remill-lift lifts.
 #          On a Mac that build can run no git and none of the Command Line Tools (lib/no-clt.sh): 10.9
@@ -12,7 +12,7 @@
 #          instead of building one. The other tests take the stage this leaves, or the one REMILL_STAGE
 #          names. On any host but an x86_64 Mac, x86_64 is built and checked, then exits 77: nothing
 #          there denies the build those tools, and nothing runs what it made. arm64 exits 77
-#          everywhere, until llvm22 has an arm64 release. JOBS (default 2) bounds the build's parallelism.
+#          everywhere, until remill takes an arm64 llvm22. JOBS (default 2) bounds the build's parallelism.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -27,15 +27,13 @@ export MAVERICKS_BUILD_ROOT MAVERICKS_SOURCE_CACHE JOBS
 T="$(mktemp -d "${tmp%/}/remill-darwin-slices.XXXXXX")"
 trap 'rm -rf "$T"' EXIT
 
-for a in arm64 linux-x86_64; do
-  for s in "fetch-llvm22.sh --arch $a" "build.sh --arch $a $T/refused/stage"; do
-    rc=0
-    # shellcheck disable=SC2086
-    MAVERICKS_BUILD_ROOT="$T/refused" sh "$ROOT/build/"$s > "$T/out" 2>&1 || rc=$?
-    [ "$rc" -eq 1 ] || { cat "$T/out" >&2; fail "$s exited $rc, not 1"; }
-    grep -q "llvm22 has no $a release" "$T/out" || { cat "$T/out" >&2; fail "$s does not say llvm22 has no $a release"; }
-    [ ! -e "$T/refused" ] || fail "$s started work before refusing"
-  done
+for s in "fetch-llvm22.sh --arch arm64" "build.sh --arch arm64 $T/refused/stage"; do
+  rc=0
+  # shellcheck disable=SC2086
+  MAVERICKS_BUILD_ROOT="$T/refused" sh "$ROOT/build/"$s > "$T/out" 2>&1 || rc=$?
+  [ "$rc" -eq 1 ] || { cat "$T/out" >&2; fail "$s exited $rc, not 1"; }
+  grep -q "remill takes no arm64 llvm22" "$T/out" || { cat "$T/out" >&2; fail "$s does not say remill takes no arm64 llvm22"; }
+  [ ! -e "$T/refused" ] || fail "$s started work before refusing"
 done
 rc=0
 sh "$ROOT/build/build.sh" --arch sparc "$T/refused/stage" > /dev/null 2>&1 || rc=$?
@@ -65,7 +63,7 @@ vouch "$zeros  $a" "could not fetch and verify"
 vouch "$zeros  llvm22-$v.pkg" "no verified digest for $a"
 
 if [ "$arch" = arm64 ]; then
-  echo "SKIP: arm64 waits for an llvm22 arm64 release"; exit 77
+  echo "SKIP: remill takes no arm64 llvm22 yet"; exit 77
 fi
 if [ -n "${REMILL_STAGE:-}" ]; then
   S=$REMILL_STAGE made="$REMILL_STAGE, built before"

@@ -26,7 +26,7 @@ host() {  # OS CPU TOOL...: a PATH of these and what the scripts run before the 
 }
 run() {  # [NAME=VALUE...] SCRIPT [ARG...]
   rc=0
-  env -u CC -u CXX -u JOBS -u PYTHON3 -u SLEIGH_EXECUTABLE PATH="$T/bin" MAVERICKS_BUILD_ROOT="$T/refused" "$@" \
+  env -u JOBS -u PYTHON3 -u SLEIGH_EXECUTABLE PATH="$T/bin" MAVERICKS_BUILD_ROOT="$T/refused" "$@" \
     > "$T/out" 2>&1 || rc=$?
 }
 names() {  # TOOL...: these, one a line, and nothing else
