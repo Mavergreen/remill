@@ -31,9 +31,6 @@ rm -rf "$W/prefix" "$W/prefix.build" "$W/probe"
 mkdir -p "$W/probe/bin"
 
 sh "$ROOT/build/fetch-upstreams.sh" "$W/src" || fail "fetch-upstreams.sh exited nonzero"
-# platform: fetch_clang22.sh checks a clang22 in its per-user cache against its release on every call,
-#           over the network; one CLANG22_INSTALLED names is not. What else linux-env.sh fetches is
-#           cached and not checked again.
 . "$ROOT/build/msc.sh"
 CLANG22_INSTALLED="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
 export CLANG22_INSTALLED
@@ -53,6 +50,39 @@ if [ "$arch" != linux-x86_64 ]; then
     sh "$SHIPYARD/fetch_sdk.sh" --arch "$cpu" > /dev/null || fail "no host SDK"
   fi
 fi
+
+# platform: with clang22 .53, CLANG22_INSTALLED alone still gave "could not fetch
+#           .../SHA256SUMS" under sandbox-exec (sh tests/test-sleigh-offline.sh).
+# spec: shipyard's tests/clang22-siblings-test.sh uses file:// releases so fetch_clang22.sh
+#       checks the sibling pins and all three digests with the network denied.
+# platform: curl 'file:///tmp/fake space#/SHA256SUMS' exits 3, "URL rejected: Bad path".
+mirror="$(mktemp -d /tmp/remill-releases.XXXXXX)"
+trap 'rm -rf "$mirror"' EXIT
+. "$SHIPYARD/mavericks_fetch.sh"
+release_sums() {
+  case "$2" in ''|*[!0-9A-Za-z.-]*|.|..) fail "invalid $1 release tag" ;; esac
+  rel="Mavergreen/$1/releases/download/$2"
+  [ ! -f "$mirror/$rel/SHA256SUMS" ] || return 0
+  mkdir -p "$mirror/$rel"
+  shipyard_curl --quiet "${MAVERGREEN_RELEASES:-https://github.com}/$rel/SHA256SUMS" "$mirror/$rel/SHA256SUMS" \
+    || fail "cannot stage $rel/SHA256SUMS"
+}
+version="$(cat "$ROOT/components/clang22/version")"
+release_sums clang-22 "$version"
+pins="$ROOT/components/clang22/siblings"
+if [ ! -f "$pins" ] && grep -Eq '[[:space:]][*]?siblings$' "$mirror/$rel/SHA256SUMS"; then
+  sha="$(shipyard_release_sha "file://$mirror/$rel" siblings)" || fail "no siblings digest"
+  shipyard_fetch_verified "${MAVERGREEN_RELEASES:-https://github.com}/$rel/siblings" "$sha" "$mirror/$rel" siblings \
+    || fail "cannot verify clang22 siblings"
+  pins="$mirror/$rel/siblings"
+fi
+if [ -f "$pins" ]; then
+  read -r clang llvm runtime < "$pins" || [ -n "$runtime" ] || fail "cannot read clang22 siblings"
+  [ "$clang" = "$version" ] || fail "wrong clang22 siblings"
+  release_sums llvm-22 "$llvm"
+  release_sums clang-22 "$runtime"
+fi
+export MAVERGREEN_RELEASES="file://$mirror"
 
 real="$(command -v shipyard-cmake)" || fail "no shipyard-cmake on PATH"
 cat > "$W/probe/bin/shipyard-cmake" <<EOF
