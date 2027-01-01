@@ -113,7 +113,7 @@ lift_and_compile() {  # sets the same, for the $a tests lifted here
   #       not what an optimizer makes of them.
   case "$os" in
     Darwin) lifted="$T/lifted-$a.dylib" insert="DYLD_INSERT_LIBRARIES=$T/lifted-$a.dylib" pic= ;;
-    *) lifted="$T/lifted-$a.so" insert="LD_PRELOAD=$T/lifted-$a.so" pic="--no-default-config -fPIC" ;;
+    *) lifted="$T/lifted-$a.so" insert="LD_PRELOAD=$T/lifted-$a.so" pic="--no-default-config --target=x86_64-unknown-linux-gnu -fPIC" ;;
   esac
   if [ "$os" != Darwin ]; then
     # platform: the semantics are compiled for a program, whose every symbol is its own (dso_local), and lld
