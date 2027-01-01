@@ -27,7 +27,8 @@ remill_dist() {
     _l="$(sh "$ROOT/build/fetch-llvm22.sh" --arch universal)" || fail "no llvm22"
     _a="$(sh "$ROOT/build/updater.sh" "$VER" "$DIST.updater")" || fail "the updater did not build"
     sh "$ROOT/build/package.sh" "$_s" "$_l" "$_a" "$VER" "$_d" || fail "package.sh exited nonzero"
-    sh "$SHIPYARD/stand-in-feeds.sh" "$_d" "$VER" || fail "no stand-in feed"
+    LIPO="$_cl/bin/llvm-lipo" OTOOL="$_cl/bin/llvm-otool" NM="$_cl/bin/llvm-nm" \
+      sh "$SHIPYARD/stand-in-feeds.sh" "$_d" "$VER" || fail "no stand-in feed"
     (cd "$_d" && shasum -a 256 remill-*.pkg remill-*.tar.gz remill.xml > SHA256SUMS) || fail "no SHA256SUMS"
     rm -rf "$DIST"
     mv "$_d" "$DIST"

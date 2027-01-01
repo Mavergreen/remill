@@ -197,7 +197,11 @@ jobs:
           sh "$SHIPYARD_SCRIPTS/release-state-record.sh" --notes-file "$REMILL_DIST/RELEASE_NOTES.md" --digest "$digest"
       - name: Unsigned stand-in feed (never published)
         if: needs.version-check.outputs.publish != 'yes'
-        run: sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$REMILL_DIST" "$VER"
+        run: |
+          set -eu
+          cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
+          export LIPO="$cl/bin/llvm-lipo" OTOOL="$cl/bin/llvm-otool" NM="$cl/bin/llvm-nm"
+          sh "$SHIPYARD_SCRIPTS/stand-in-feeds.sh" "$REMILL_DIST" "$VER"
       - name: EdDSA-sign the pkg and write remill.xml
         if: needs.version-check.outputs.publish == 'yes'
         env:
@@ -306,7 +310,8 @@ jobs:
       - name: Artifact conformance
         run: |
           set -euo pipefail
-          LIPO="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)/bin/llvm-lipo"; export LIPO
+          cl="$(sh "$SHIPYARD_SCRIPTS/fetch_clang22.sh" components/clang22)"
+          export LIPO="$cl/bin/llvm-lipo" OTOOL="$cl/bin/llvm-otool" NM="$cl/bin/llvm-nm"
           sh "$SHIPYARD_SCRIPTS/artifact-facts.sh" "$REMILL_DIST" "$VER" | sh "$SHIPYARD_SCRIPTS/check-artifact-conformance.sh"
       - uses: actions/upload-artifact@v7
         with:
