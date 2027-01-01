@@ -48,6 +48,8 @@ MAVERICKS_BUILD_ROOT="$T/refused" PYTHON3=/nonexistent \
 [ "$rc" -ne 0 ] && grep -q python-315 "$T/out" && [ ! -e "$T/refused" ] \
   || { cat "$T/out" >&2; fail "build.sh does not stop at once for a missing PYTHON3, naming python-315"; }
 
+. "$ROOT/build/msc.sh"
+CL="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
 v="$(cat "$ROOT/components/llvm22/version")"
 rel="$T/releases/Mavergreen/llvm-22/releases/download/$v"
 a="llvm22-$v-macos-universal.tar.gz"
@@ -56,7 +58,7 @@ tar -czf "$rel/$a" -C "$T/tree" "llvm22-$v"
 vouch() {  # SHA256SUMS-LINE REASON
   echo "$1" > "$rel/SHA256SUMS"
   rc=0
-  MAVERGREEN_RELEASES="file://$T/releases" MAVERGREEN_TAR_CACHE="$T/tars" MAVERICKS_BUILD_ROOT="$T/bad" \
+  LIPO="$CL/bin/llvm-lipo" MAVERGREEN_RELEASES="file://$T/releases" MAVERGREEN_TAR_CACHE="$T/tars" MAVERICKS_BUILD_ROOT="$T/bad" \
     SHIPYARD_FETCH_TRIES=1 sh "$ROOT/build/fetch-llvm22.sh" --arch x86_64 > "$T/out" 2>&1 || rc=$?
   [ "$rc" -ne 0 ] || fail "fetch-llvm22.sh accepted an archive SHA256SUMS does not vouch for: $1"
   grep -q "$2" "$T/out" || { cat "$T/out" >&2; fail "it does not say '$2'"; }
@@ -89,8 +91,6 @@ else
 fi
 cmp "$ROOT/components/llvm22/version" "$S/share/remill/llvm22.pin" || fail "share/remill/llvm22.pin is not the pin"
 
-. "$ROOT/build/msc.sh"
-CL="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || fail "no clang22"
 MAVERICKS_ALLOW_ARCHS="$archs" OTOOL="$CL/bin/llvm-otool" LIPO="$CL/bin/llvm-lipo" NM="$CL/bin/llvm-nm" \
   STRINGS="$CL/bin/llvm-strings" sh "$SHIPYARD/assert_binary_compatible.sh" "$S/bin/remill-lift" \
   || fail "remill-lift is not $archs with the pinned minos and SDK, or is not 10.9 compatible"
