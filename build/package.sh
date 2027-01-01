@@ -39,11 +39,10 @@ mkdir -p "$tree/deps/llvm22/lib" "$tree/deps/libcxx22/lib"
 cp -p "$LLVM22/lib/libLLVM.dylib" "$tree/deps/llvm22/lib/"
 # platform: libcxx22's libc++.1.dylib re-exports @loader_path/libc++abi.1.dylib (`llvm-otool -L`).
 cp -p "$LLVM22/deps/libcxx22/lib/libc++.1.dylib" "$LLVM22/deps/libcxx22/lib/libc++abi.1.dylib" "$tree/deps/libcxx22/lib/"
-for d in llvm22 libcxx22; do
-  cp "$ROOT/packaging/licenses/$d"/* "$tree/deps/$d/"
-  cp "$ROOT/packaging/licenses/recaulk/LICENSE" "$tree/deps/$d/LICENSE.recaulk"
-  cp "$ROOT/packaging/licenses/recaulk/LICENSE.macports-legacy-support" "$tree/deps/$d/"
-done
+cp -R "$LLVM22/LICENSE.TXT" "$LLVM22/NOTICE" "$LLVM22/licenses" "$tree/deps/llvm22/"
+cp "$ROOT/packaging/licenses/libcxx22/"* "$tree/deps/libcxx22/"
+cp "$ROOT/packaging/licenses/recaulk/LICENSE" "$tree/deps/libcxx22/LICENSE.recaulk"
+cp "$ROOT/packaging/licenses/recaulk/LICENSE.macports-legacy-support" "$tree/deps/libcxx22/"
 CL="$(sh "$SHIPYARD/fetch_clang22.sh" "$ROOT/components/clang22")" || die "no clang22"
 for f in "$tree/bin/remill-lift" "$tree"/lib/*.a "$tree"/deps/*/lib/*.dylib "$APP"/Contents/MacOS/*; do
   "$CL/bin/llvm-lipo" "$f" -verify_arch x86_64 arm64 || die "${f#"$tree/"} has not both an x86_64 and an arm64 slice"

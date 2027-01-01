@@ -45,9 +45,14 @@ diff "$T/want" "$T/plist" >&2 || fail "the manifest is not the one expected"
 mkdir "$T/a" "$T/p"
 tar -xzf "$ARCHIVE" -C "$T/a"
 a="$T/a/remill-$VER"
-for f in deps/llvm22/lib/libLLVM.dylib deps/llvm22/LICENSE.TXT deps/libcxx22/lib/libc++.1.dylib \
+llvm="$(sh "$ROOT/build/fetch-llvm22.sh" --arch universal)" || fail "no pinned llvm22"
+for f in LICENSE.TXT NOTICE licenses; do
+  diff -r "$llvm/$f" "$a/deps/llvm22/$f" >&2 || fail "the archive changed llvm22's $f"
+done
+for f in deps/llvm22/lib/libLLVM.dylib deps/llvm22/licenses/recaulk/NOTICE.apple \
+  deps/llvm22/licenses/recaulk/NOTICE.macports-legacy-support deps/libcxx22/lib/libc++.1.dylib \
   deps/libcxx22/lib/libc++abi.1.dylib deps/libcxx22/LICENSE.TXT; do
-  [ -f "$a/$f" ] || fail "the archive does not bundle $f"
+  [ -s "$a/$f" ] || fail "the archive does not bundle $f"
 done
 sh "$R" payload "$T/pkg" "$id" "$T/p" > /dev/null
 # spec: INGREDIENTS.md "Testing the lifted code" -- GoogleTest and the programs that hold it never ship.
@@ -69,7 +74,8 @@ for f in bin/remill-lift-22 deps/llvm22/lib/libLLVM.dylib deps/libcxx22/lib/libc
   grep -q ' ___recaulk_' "$T/nm" || continue
   with=$((with + 1))
   case "$f" in
-    deps/*) d="${f%/lib/*}"; set -- "$d/LICENSE.recaulk" "$d/LICENSE.macports-legacy-support" ;;
+    deps/llvm22/*) set -- deps/llvm22/licenses/recaulk/LICENSE deps/llvm22/licenses/recaulk/LICENSE.macports-legacy-support ;;
+    deps/libcxx22/*) d="${f%/lib/*}"; set -- "$d/LICENSE.recaulk" "$d/LICENSE.macports-legacy-support" ;;
     *) set -- licenses/recaulk/LICENSE licenses/recaulk/LICENSE.macports-legacy-support ;;
   esac
   for l in "$@"; do [ -s "$a/$l" ] || fail "$f holds Recaulk, and there is no $l"; done
